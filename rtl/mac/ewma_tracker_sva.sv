@@ -28,11 +28,20 @@ module ewma_tracker_sva #(
         end
     end
 
-    // 1. Reset Property: Reset must clear warmup state
-    always @(negedge rst_n) begin
-        #1;
-        assert (!warmup_done)
-            else $error("[SVA FAIL] EWMA reset did not clear warmup_done!");
+    logic rst_n_d;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            rst_n_d <= 1'b0;
+        else
+            rst_n_d <= 1'b1;
+    end
+
+    // 1. Reset Property: Reset must clear warmup state (Synchronous check when reset is asserted)
+    always @(posedge clk) begin
+        if (!rst_n && !rst_n_d && $time > 0) begin
+            assert (!warmup_done)
+                else $error("[SVA FAIL] EWMA reset did not clear warmup_done!");
+        end
     end
 
     // 2. Context Reset Property: A context_reset pulse must clear warmup_done on next cycle

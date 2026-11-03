@@ -9,7 +9,7 @@ Builds and executes functional verification on:
 
 import sys
 from pathlib import Path
-from cocotb_tools.runner import get_runner
+from cocotb_tools.runner import get_runner, get_results
 
 
 def run_comparative_mac_tests():
@@ -17,6 +17,12 @@ def run_comparative_mac_tests():
     root_dir = test_dir.parent.parent.parent
 
     test_configs = [
+        {
+            "name": "baseline_mac",
+            "sources": [root_dir / "rtl" / "mac" / "baseline_mac.v"],
+            "toplevel": "baseline_mac",
+            "test_module": "test_baseline_mac",
+        },
         {
             "name": "dmr_mac",
             "sources": [root_dir / "rtl" / "mac" / "dmr_mac.v"],
@@ -60,12 +66,20 @@ def run_comparative_mac_tests():
                 waves=True,
                 always=True,
             )
-            runner.test(
+            results_xml = runner.test(
                 hdl_toplevel=cfg["toplevel"],
                 test_module=cfg["test_module"],
                 waves=True,
             )
-            print(f">>> [PASS] {cfg['name']} passed all verification tests!")
+            num_tests, num_failed = get_results(results_xml)
+            if num_failed > 0:
+                print(
+                    f">>> [FAIL] {cfg['name']} had {num_failed} of {num_tests} tests fail!",
+                    file=sys.stderr,
+                )
+                all_passed = False
+            else:
+                print(f">>> [PASS] {cfg['name']} passed all verification tests ({num_tests}/{num_tests})!")
         except Exception as e:
             print(f">>> [FAIL] {cfg['name']} encountered failure: {e}", file=sys.stderr)
             all_passed = False

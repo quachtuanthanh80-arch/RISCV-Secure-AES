@@ -1,30 +1,63 @@
+# ==============================================================================
+# Docker Build Context Ignore List
+# ==============================================================================
+
+# Version Control & IDE Metadata
 .git/
+.gitignore
 .github/
+.vscode/
+.idea/
+.system_generated/
+
+# Python Virtual Environments & Bytecode
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Hardware Simulation Builds & Waveforms
 sim_build/
 sim_build_*/
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-*.vvp
-*.vcd
 *.fst
+*.vcd
+*.vvp
+*.log
+*.jou
+clockInfo.txt
 results.xml
 *.result.xml
-reports/figures/
-paper/
-docs/
-tailieuthamkhao/
-tailieuthamkhao_vietnamese_authors/
-*.pdf
-*.bit
-*.dcp
+
+# Vivado Synthesis Checkpoints & Temporary Runs
+synth/checkpoints/
+synth/bitstreams/
+synth/vivado_project/
+synth/.Xil/
+.Xil/
+hd_visual/
+
+# LaTeX Intermediate Build Artifacts
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.log
+paper/*.out
+paper/*.toc
+paper/*.synctex.gz
+paper/tikz_*.aux
+paper/tikz_*.log
+
+# Large Archive / Office Files
 *.zip
 *.tar
 *.gz
 *.docx
 *.xlsx
 *.pptx
-synth/checkpoints/
-synth/bitstreams/
-synth/vivado_project/
+tailieuthamkhao/
+tailieuthamkhao_vietnamese_authors/

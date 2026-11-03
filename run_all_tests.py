@@ -85,6 +85,9 @@ def main():
 
         # 18. Reputable Independent Benchmarks (Embench-IoT matmult-int & RISC-V ACT)
         ("18. Independent Benchmarks (Embench-IoT & RISC-V ACT)", py_cmd + [str(root_dir / "tb" / "cocotb" / "benchmarks" / "run_benchmarks.py")]),
+
+        # 19. Comparative MAC Architectures Suite (Baseline, DMR, TMR, Approx, RESO)
+        ("19. Comparative MAC Architectures Suite (Baseline, DMR, TMR, Approx, RESO)", py_cmd + [str(root_dir / "tb" / "cocotb" / "mac_comparison" / "run_tests.py")]),
     ]
     
     results = []

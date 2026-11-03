@@ -11,11 +11,20 @@ Validates:
 8. Corner Case 5: Rapid oscillating inputs (+A / -A) with large variance tracking.
 """
 
+import sys
 from pathlib import Path
+
+_common_dir = str(Path(__file__).resolve().parent.parent / "common")
+_tb_common_dir = str(Path(__file__).resolve().parent.parent.parent / "common")
+for _p in [_common_dir, _tb_common_dir]:
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
 import cocotb
 from cocotb.triggers import RisingEdge, ClockCycles
 from cocotb.clock import Clock
 from cocotb_tools.runner import get_runner
+from bfm_soc import wait_for_signal
 
 
 def to_signed(val, bits):
@@ -57,9 +66,8 @@ async def send_mac_op(dut, a_val, b_val, c_val):
     dut.start.value = 0
 
     # Advance until valid
-    while int(dut.valid.value) == 0:
-        await cocotb.triggers.RisingEdge(dut.clk)
-        await cocotb.triggers.Timer(1, unit="ns")
+    await wait_for_signal(dut.valid, value=1, timeout_cycles=1000, clk=dut.clk)
+    await cocotb.triggers.Timer(1, unit="ns")
 
     return int(dut.fault_detected.value), int(dut.rollback.value), to_signed(int(dut.out.value), 32)
 

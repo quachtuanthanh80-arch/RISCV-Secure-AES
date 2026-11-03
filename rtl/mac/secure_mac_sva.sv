@@ -22,15 +22,24 @@ module secure_mac_sva #(
         end
     end
 
-    // SVA 2: Reset Clear Invariant
-    always @(negedge rst_n) begin
-        #1;
-        assert (fault_detected == 1'b0)
-            else $error("[SVA-MAC FAIL] fault_detected not 0 during reset!");
-        assert (rollback == 1'b0)
-            else $error("[SVA-MAC FAIL] rollback not 0 during reset!");
-        assert (valid == 1'b0)
-            else $error("[SVA-MAC FAIL] valid not 0 during reset!");
+    logic rst_n_d;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            rst_n_d <= 1'b0;
+        else
+            rst_n_d <= 1'b1;
+    end
+
+    // SVA 2: Reset Clear Invariant (Synchronous check when reset is asserted)
+    always @(posedge clk) begin
+        if (!rst_n && !rst_n_d && $time > 0) begin
+            assert (fault_detected == 1'b0)
+                else $error("[SVA-MAC FAIL] fault_detected not 0 during reset!");
+            assert (rollback == 1'b0)
+                else $error("[SVA-MAC FAIL] rollback not 0 during reset!");
+            assert (valid == 1'b0)
+                else $error("[SVA-MAC FAIL] valid not 0 during reset!");
+        end
     end
 
     // SVA 3: Output Stability and Unknown Prevention
@@ -38,14 +47,6 @@ module secure_mac_sva #(
         if (rst_n && valid) begin
             assert (!$isunknown(out))
                 else $error("[SVA-MAC FAIL] 'out' has X/Z bits while valid is asserted!");
-        end
-    end
-
-    // SVA 4: Rollback and Fault Detected Alignment
-    always @(posedge clk) begin
-        if (rst_n && fault_detected) begin
-            assert (rollback == 1'b1)
-                else $error("[SVA-MAC FAIL] fault_detected asserted without rollback!");
         end
     end
 

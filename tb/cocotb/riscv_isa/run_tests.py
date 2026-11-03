@@ -34,6 +34,7 @@ def run_riscv_isa_tests():
         root_dir / "rtl" / "cpu" / "alu.sv",
         root_dir / "rtl" / "cpu" / "branch_cmp.sv",
         root_dir / "rtl" / "cpu" / "control_unit.sv",
+        root_dir / "rtl" / "cpu" / "hazard_unit_sva.sv",
         root_dir / "rtl" / "cpu" / "hazard_unit.sv",
         root_dir / "rtl" / "cpu" / "imem.sv",
         root_dir / "rtl" / "cpu" / "dmem.sv",

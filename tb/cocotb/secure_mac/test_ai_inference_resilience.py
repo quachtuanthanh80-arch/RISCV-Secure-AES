@@ -11,6 +11,16 @@ import random
 import cocotb
 from cocotb.triggers import RisingEdge, FallingEdge, Timer
 from cocotb.clock import Clock
+import sys
+from pathlib import Path
+
+_common_dir = str(Path(__file__).resolve().parent.parent / "common")
+_tb_common_dir = str(Path(__file__).resolve().parent.parent.parent / "common")
+for _p in [_common_dir, _tb_common_dir]:
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from bfm_soc import wait_for_signal
 
 
 def to_signed(val, bits=32):
@@ -83,9 +93,8 @@ async def test_ai_neuron_inference_resilience(dut):
         dut.start.value = 0
 
         # Wait until output is valid
-        while int(dut.valid.value) == 0:
-            await RisingEdge(dut.clk)
-            await Timer(1, unit="ns")
+        await wait_for_signal(dut.valid, value=1, timeout_cycles=1000, clk=dut.clk)
+        await Timer(1, unit="ns")
 
         accum = to_signed(int(dut.out.value), 32)
         assert accum == golden_steps[i], f"Step {i} mismatch: got {accum}, expected {golden_steps[i]}"
@@ -123,9 +132,8 @@ async def test_ai_neuron_inference_resilience(dut):
             cocotb.log.info(f"  --> INJECTED SEU into pipe_product at Step {i}: 0x{val:04x} -> 0x{int(dut.pipe_product.value):04x}")
 
         # Advance until output is valid (Output sampling)
-        while int(dut.valid.value) == 0:
-            await RisingEdge(dut.clk)
-            await Timer(1, unit="ns")
+        await wait_for_signal(dut.valid, value=1, timeout_cycles=1000, clk=dut.clk)
+        await Timer(1, unit="ns")
 
         out_val = to_signed(int(dut.out.value), 32)
         fault_flag = int(dut.fault_detected.value)

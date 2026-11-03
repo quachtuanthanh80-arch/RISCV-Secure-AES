@@ -9,7 +9,7 @@ Uses cocotb_tools.runner with Icarus Verilog.
 
 import sys
 from pathlib import Path
-from cocotb_tools.runner import get_runner
+from cocotb_tools.runner import get_runner, get_results
 
 
 def test_ml_inference_resilience_runner():
@@ -37,11 +37,19 @@ def test_ml_inference_resilience_runner():
         waves=False,
         always=True,
     )
-    runner.test(
+    results_xml = runner.test(
         hdl_toplevel="secure_mac_axi",
         test_module="test_ml_inference_fault",
         waves=False,
     )
+    num_tests, num_failed = get_results(results_xml)
+    if num_failed > 0:
+        print(
+            f"\n>>> [FAIL] ML Inference test failed: {num_failed} of {num_tests} tests failed!",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    print(f"\n>>> [PASS] ML Inference test passed all {num_tests} tests cleanly.")
 
 
 if __name__ == "__main__":

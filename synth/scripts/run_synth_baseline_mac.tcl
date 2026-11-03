@@ -4,7 +4,10 @@
 # ==============================================================================
 
 # 1. Configuration
-set part "xc7z020clg400-1"
+if {![info exists target_part]} {
+    set target_part "xc7a35tcsg324-1"
+}
+set part $target_part
 set top_module "baseline_mac"
 set proj_dir [file normalize [file dirname [info script]]/../..]
 
@@ -15,7 +18,7 @@ puts "  PROJECT ROOT: $proj_dir"
 puts "========================================================"
 
 # 2. Read Source Files
-read_verilog "$proj_dir/rtl/mac/baseline_mac.v"
+read_verilog -sv "$proj_dir/rtl/mac/baseline_mac.v"
 
 # 3. Synthesis (Out of context)
 puts ">>> Running Synthesis..."

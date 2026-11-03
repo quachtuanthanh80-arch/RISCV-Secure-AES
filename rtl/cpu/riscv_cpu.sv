@@ -72,7 +72,8 @@ module riscv_cpu (
     logic [4:0]  rd_addr_WB;
     logic [31:0] PCPlus4_WB;
     
-    logic stall_IF, stall_ID, flush_ID, flush_EX;
+    logic stall_IF, stall_ID, stall_EX, stall_MEM, flush_ID, flush_EX;
+    logic branch_raw_hazard;
     logic [1:0] forwardA_EX, forwardB_EX;
 
     // RISC-V Privileged Architecture CSRs (Machine-Mode)
@@ -94,12 +95,26 @@ module riscv_cpu (
 
     wire trap_pending = csr_mip[11] & csr_mie[11] & csr_mstatus[3];
 
+    localparam logic [6:0] OPC_R_TYPE = 7'b0110011;
+    localparam logic [6:0] OPC_I_TYPE = 7'b0010011;
+    localparam logic [6:0] OPC_LOAD   = 7'b0000011;
+    localparam logic [6:0] OPC_STORE  = 7'b0100011;
+    localparam logic [6:0] OPC_BRANCH = 7'b1100011;
+    localparam logic [6:0] OPC_JALR   = 7'b1100111;
+
     wire is_system = (opcode == 7'b1110011);
     wire is_mret   = is_system && (funct3 == 3'b000) && (funct7 == 7'b0011000);
     wire is_csrrw  = is_system && (funct3 == 3'b001);
     wire is_csrrs  = is_system && (funct3 == 3'b010);
     wire is_csrrc  = is_system && (funct3 == 3'b011);
     wire is_csr_op = is_csrrw | is_csrrs | is_csrrc;
+
+    wire uses_rs1 = (opcode == OPC_R_TYPE) || (opcode == OPC_I_TYPE) || (opcode == OPC_LOAD) || 
+                    (opcode == OPC_STORE)  || (opcode == OPC_BRANCH) || (opcode == OPC_JALR) || is_csr_op;
+    wire uses_rs2 = (opcode == OPC_R_TYPE) || (opcode == OPC_STORE)  || (opcode == OPC_BRANCH);
+
+    wire regfile_ecc_fault;
+    wire ecc_trap_fire = regfile_ecc_fault && !stall_ID;
 
     wire [11:0] csr_addr = Instr_ID[31:20];
     logic [31:0] csr_rdata;
@@ -125,7 +140,12 @@ module riscv_cpu (
             csr_mepc    <= 32'h0000_0000;
             csr_mcause  <= 32'h0000_0000;
         end else begin
-            if (trap_pending && !stall_ID) begin
+            if (ecc_trap_fire) begin
+                csr_mepc       <= PC_ID;
+                csr_mcause     <= 32'h8000_0010; // Hardware Fault Exception Trap
+                csr_mstatus[7] <= csr_mstatus[3]; // MPIE <= MIE
+                csr_mstatus[3] <= 1'b0;          // Clear MIE
+            end else if (trap_pending && !stall_ID) begin
                 csr_mepc       <= PC_IF;
                 csr_mcause     <= 32'h8000_000B; // Machine External Interrupt
                 csr_mstatus[7] <= csr_mstatus[3]; // MPIE <= MIE
@@ -170,11 +190,13 @@ module riscv_cpu (
     assign PCPlus4_IF = PC_IF + 32'd4;
     
     always_comb begin
-        if (trap_pending) begin
+        if (ecc_trap_fire) begin
+            PCNext_IF = csr_mtvec;
+        end else if (trap_pending) begin
             PCNext_IF = csr_mtvec;
         end else if (is_mret) begin
             PCNext_IF = csr_mepc;
-        end else if (branch_taken_ID || Jump_ID) begin
+        end else if (branch_taken_ID || (Jump_ID && !branch_raw_hazard)) begin
             PCNext_IF = PCTarget_ID;
         end else begin
             PCNext_IF = PCPlus4_IF;
@@ -184,7 +206,7 @@ module riscv_cpu (
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             PC_IF <= 32'd0;
-        end else if (!stall_IF) begin
+        end else if (!stall_IF || ecc_trap_fire) begin
             PC_IF <= PCNext_IF;
         end
     end
@@ -195,7 +217,7 @@ module riscv_cpu (
     );
     
     // TẦNG PIPELINE: IF/ID
-    wire flush_IF_ID = flush_ID | trap_pending | is_mret;
+    wire flush_IF_ID = flush_ID | trap_pending | is_mret | ecc_trap_fire;
     pipe_if_id u_pipe_if_id (
         .clk        (clk),
         .rst_n      (rst_n),
@@ -252,27 +274,35 @@ module riscv_cpu (
     end
     
     regfile u_regfile (
-        .clk        (clk),
-        .rst_n      (rst_n),
-        .rs1_addr   (rs1_addr_ID),
-        .rs1_data   (rs1_data_ID),
-        .rs2_addr   (rs2_addr_ID),
-        .rs2_data   (rs2_data_ID),
-        .reg_write  (RegWrite_WB),
-        .rd_addr    (rd_addr_WB),
-        .rd_data    (Result_WB)
+        .clk               (clk),
+        .rst_n             (rst_n),
+        .rs1_addr          (rs1_addr_ID),
+        .rs1_en            (uses_rs1),
+        .rs1_data          (rs1_data_ID),
+        .rs2_addr          (rs2_addr_ID),
+        .rs2_en            (uses_rs2),
+        .rs2_data          (rs2_data_ID),
+        .reg_write         (RegWrite_WB),
+        .rd_addr           (rd_addr_WB),
+        .rd_data           (Result_WB),
+        .regfile_ecc_fault (regfile_ecc_fault),
+        .rs1_parity_err    (),
+        .rs2_parity_err    ()
     );
     
+    wire is_jalr_ID = (opcode == 7'b1100111);
+    wire branch_eval_en = Branch_ID & ~branch_raw_hazard;
+
     branch_cmp u_branch_cmp (
         .a             (rs1_data_ID),
         .b             (rs2_data_ID),
         .funct3        (funct3),
-        .branch_en     (Branch_ID),
+        .branch_en     (branch_eval_en),
         .branch_taken  (branch_taken_ID)
     );
     
     // Lệnh JALR có đích là rs1 + imm. Lệnh Branch/JAL có đích là PC + imm.
-    assign PCTarget_ID = (opcode == 7'b1100111) ? (rs1_data_ID + Imm_ID) : (PC_ID + Imm_ID);
+    assign PCTarget_ID = is_jalr_ID ? (rs1_data_ID + Imm_ID) : (PC_ID + Imm_ID);
     
     logic RegWrite_ID_eff;
     logic [1:0] ResultSrc_ID_eff, ALUSrcA_ID_eff, ALUSrcB_ID_eff;
@@ -297,29 +327,47 @@ module riscv_cpu (
         end
     end
 
-    // TẦNG PIPELINE: ID/EX
+    // TẦNG PIPELINE: ID/EX (có hỗ trợ stall_EX giữ trạng thái khi có memory wait-state)
+    wire        pipe_id_ex_RegWrite_in  = stall_EX ? RegWrite_EX  : RegWrite_ID_eff;
+    wire [1:0]  pipe_id_ex_ResultSrc_in = stall_EX ? ResultSrc_EX : ResultSrc_ID_eff;
+    wire        pipe_id_ex_MemWrite_in  = stall_EX ? MemWrite_EX  : MemWrite_ID;
+    wire        pipe_id_ex_MemRead_in   = stall_EX ? MemRead_EX   : MemRead_ID;
+    wire        pipe_id_ex_Branch_in    = stall_EX ? Branch_EX    : Branch_ID;
+    wire        pipe_id_ex_Jump_in      = stall_EX ? Jump_EX      : Jump_ID;
+    wire [1:0]  pipe_id_ex_ALUSrcA_in   = stall_EX ? ALUSrcA_EX   : ALUSrcA_ID_eff;
+    wire [1:0]  pipe_id_ex_ALUSrcB_in   = stall_EX ? ALUSrcB_EX   : ALUSrcB_ID_eff;
+    wire [3:0]  pipe_id_ex_ALUOp_in     = stall_EX ? ALUOp_EX     : ALUOp_ID_eff;
+
+    wire [31:0] pipe_id_ex_pc_in        = stall_EX ? PC_EX        : PC_ID;
+    wire [31:0] pipe_id_ex_rs1_data_in  = stall_EX ? rs1_data_EX  : rs1_data_ID;
+    wire [31:0] pipe_id_ex_rs2_data_in  = stall_EX ? rs2_data_EX  : rs2_data_ID;
+    wire [31:0] pipe_id_ex_imm_in       = stall_EX ? Imm_EX       : Imm_ID_eff;
+    wire [4:0]  pipe_id_ex_rs1_addr_in  = stall_EX ? rs1_addr_EX  : rs1_addr_ID;
+    wire [4:0]  pipe_id_ex_rs2_addr_in  = stall_EX ? rs2_addr_EX  : rs2_addr_ID;
+    wire [4:0]  pipe_id_ex_rd_addr_in   = stall_EX ? rd_addr_EX   : rd_addr_ID;
+
     pipe_id_ex u_pipe_id_ex (
         .clk           (clk),
         .rst_n         (rst_n),
-        .flush         (flush_EX | trap_pending),
+        .flush         (flush_EX | trap_pending | ecc_trap_fire),
         
-        .RegWrite_in   (RegWrite_ID_eff),
-        .ResultSrc_in  (ResultSrc_ID_eff),
-        .MemWrite_in   (MemWrite_ID),
-        .MemRead_in    (MemRead_ID),
-        .Branch_in     (Branch_ID),
-        .Jump_in       (Jump_ID),
-        .ALUSrcA_in    (ALUSrcA_ID_eff),
-        .ALUSrcB_in    (ALUSrcB_ID_eff),
-        .ALUOp_in      (ALUOp_ID_eff),
+        .RegWrite_in   (pipe_id_ex_RegWrite_in),
+        .ResultSrc_in  (pipe_id_ex_ResultSrc_in),
+        .MemWrite_in   (pipe_id_ex_MemWrite_in),
+        .MemRead_in    (pipe_id_ex_MemRead_in),
+        .Branch_in     (pipe_id_ex_Branch_in),
+        .Jump_in       (pipe_id_ex_Jump_in),
+        .ALUSrcA_in    (pipe_id_ex_ALUSrcA_in),
+        .ALUSrcB_in    (pipe_id_ex_ALUSrcB_in),
+        .ALUOp_in      (pipe_id_ex_ALUOp_in),
         
-        .pc_in         (PC_ID),
-        .rs1_data_in   (rs1_data_ID),
-        .rs2_data_in   (rs2_data_ID),
-        .imm_in        (Imm_ID_eff),
-        .rs1_addr_in   (rs1_addr_ID),
-        .rs2_addr_in   (rs2_addr_ID),
-        .rd_addr_in    (rd_addr_ID),
+        .pc_in         (pipe_id_ex_pc_in),
+        .rs1_data_in   (pipe_id_ex_rs1_data_in),
+        .rs2_data_in   (pipe_id_ex_rs2_data_in),
+        .imm_in        (pipe_id_ex_imm_in),
+        .rs1_addr_in   (pipe_id_ex_rs1_addr_in),
+        .rs2_addr_in   (pipe_id_ex_rs2_addr_in),
+        .rd_addr_in    (pipe_id_ex_rd_addr_in),
         
         .RegWrite_out  (RegWrite_EX),
         .ResultSrc_out (ResultSrc_EX),
@@ -382,20 +430,29 @@ module riscv_cpu (
         .carry  (carry_EX)
     );
     
-    // TẦNG PIPELINE: EX/MEM
+    // TẦNG PIPELINE: EX/MEM (có hỗ trợ stall_MEM giữ trạng thái khi có memory wait-state)
+    wire        pipe_ex_mem_RegWrite_in   = stall_MEM ? RegWrite_MEM   : RegWrite_EX;
+    wire [1:0]  pipe_ex_mem_ResultSrc_in  = stall_MEM ? ResultSrc_MEM  : ResultSrc_EX;
+    wire        pipe_ex_mem_MemWrite_in   = stall_MEM ? MemWrite_MEM   : MemWrite_EX;
+    wire        pipe_ex_mem_MemRead_in    = stall_MEM ? MemRead_MEM    : MemRead_EX;
+    wire [31:0] pipe_ex_mem_alu_result_in = stall_MEM ? ALUResult_MEM  : ALUResult_EX;
+    wire [31:0] pipe_ex_mem_rs2_data_in   = stall_MEM ? WriteData_MEM  : forward_valB;
+    wire [4:0]  pipe_ex_mem_rd_addr_in    = stall_MEM ? rd_addr_MEM    : rd_addr_EX;
+    wire [31:0] pipe_ex_mem_pc_plus_4_in  = stall_MEM ? PCPlus4_MEM    : (PC_EX + 32'd4);
+
     pipe_ex_mem u_pipe_ex_mem (
         .clk             (clk),
         .rst_n           (rst_n),
         
-        .RegWrite_in     (RegWrite_EX),
-        .ResultSrc_in    (ResultSrc_EX),
-        .MemWrite_in     (MemWrite_EX),
-        .MemRead_in      (MemRead_EX),
+        .RegWrite_in     (pipe_ex_mem_RegWrite_in),
+        .ResultSrc_in    (pipe_ex_mem_ResultSrc_in),
+        .MemWrite_in     (pipe_ex_mem_MemWrite_in),
+        .MemRead_in      (pipe_ex_mem_MemRead_in),
         
-        .alu_result_in   (ALUResult_EX),
-        .rs2_data_in     (forward_valB),
-        .rd_addr_in      (rd_addr_EX),
-        .pc_plus_4_in    (PC_EX + 32'd4),
+        .alu_result_in   (pipe_ex_mem_alu_result_in),
+        .rs2_data_in     (pipe_ex_mem_rs2_data_in),
+        .rd_addr_in      (pipe_ex_mem_rd_addr_in),
+        .pc_plus_4_in    (pipe_ex_mem_pc_plus_4_in),
         
         .RegWrite_out    (RegWrite_MEM),
         .ResultSrc_out   (ResultSrc_MEM),
@@ -416,18 +473,20 @@ module riscv_cpu (
     
     assign ReadData_MEM = mem_rdata;
     
-    // Custom MAC coprocessor interface
-    assign mac_start = MacStart_ID;
-    assign mac_a     = rs1_data_ID[7:0];
-    assign mac_b     = rs2_data_ID[7:0];
-    assign mac_c     = ALUResult_MEM[15:0];
+    // Custom MAC coprocessor interface - safely tied off to eliminate dangling ports (F03)
+    assign mac_start = 1'b0;
+    assign mac_a     = 8'h00;
+    assign mac_b     = 8'h00;
+    assign mac_c     = 16'h0000;
     
-    // TẦNG PIPELINE: MEM/WB
+    // TẦNG PIPELINE: MEM/WB (chèn bubble khi MEM đang chờ bus phản hồi mem_ready)
+    wire pipe_mem_wb_RegWrite_in = stall_MEM ? 1'b0 : RegWrite_MEM;
+
     pipe_mem_wb u_pipe_mem_wb (
         .clk             (clk),
         .rst_n           (rst_n),
         
-        .RegWrite_in     (RegWrite_MEM),
+        .RegWrite_in     (pipe_mem_wb_RegWrite_in),
         .ResultSrc_in    (ResultSrc_MEM),
         
         .alu_result_in   (ALUResult_MEM),
@@ -450,13 +509,15 @@ module riscv_cpu (
             2'b00: Result_WB = ALUResult_WB;
             2'b01: Result_WB = ReadData_WB;
             2'b10: Result_WB = PCPlus4_WB;
-            2'b11: Result_WB = {16'b0, mac_out}; // if needed
             default: Result_WB = ALUResult_WB;
         endcase
     end
     
     // KHỐI XỬ LÝ RỦI RO (HAZARD UNIT)
     hazard_unit u_hazard (
+        .clk             (clk),
+        .rst_n           (rst_n),
+        
         .rs1_addr_EX     (rs1_addr_EX),
         .rs2_addr_EX     (rs2_addr_EX),
         .rd_addr_MEM     (rd_addr_MEM),
@@ -466,18 +527,27 @@ module riscv_cpu (
         
         .MemRead_EX      (MemRead_EX),
         .rd_addr_EX      (rd_addr_EX),
+        .RegWrite_EX     (RegWrite_EX),
         .rs1_addr_ID     (rs1_addr_ID),
         .rs2_addr_ID     (rs2_addr_ID),
+        .Branch_ID       (Branch_ID),
         .branch_taken_ID (branch_taken_ID),
         .jump_ID         (Jump_ID),
+        .is_jalr_ID      (is_jalr_ID),
+        
+        .mem_valid       (mem_valid),
+        .mem_ready       (mem_ready),
         
         .forwardA_EX     (forwardA_EX),
         .forwardB_EX     (forwardB_EX),
         
         .stall_IF        (stall_IF),
         .stall_ID        (stall_ID),
+        .stall_EX        (stall_EX),
+        .stall_MEM       (stall_MEM),
         .flush_ID        (flush_ID),
-        .flush_EX        (flush_EX)
+        .flush_EX        (flush_EX),
+        .branch_raw_hazard(branch_raw_hazard)
     );
     
     assign reg_write = RegWrite_WB;

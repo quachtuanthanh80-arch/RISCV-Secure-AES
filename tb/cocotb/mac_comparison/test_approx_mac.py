@@ -8,6 +8,16 @@ Tests:
 import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge
+import sys
+from pathlib import Path
+
+_common_dir = str(Path(__file__).resolve().parent.parent / "common")
+_tb_common_dir = str(Path(__file__).resolve().parent.parent.parent / "common")
+for _p in [_common_dir, _tb_common_dir]:
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from bfm_soc import wait_for_signal
 
 
 @cocotb.test()
@@ -38,8 +48,7 @@ async def test_approx_mac_bounded_error(dut):
         await RisingEdge(dut.clk)
         dut.start.value = 0
 
-        while not dut.valid.value:
-            await RisingEdge(dut.clk)
+        await wait_for_signal(dut.valid, value=1, timeout_cycles=1000, clk=dut.clk)
 
         out_val = int(dut.out.value.to_signed())
         diff = abs(out_val - golden)

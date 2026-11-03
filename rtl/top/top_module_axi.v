@@ -1,10 +1,61 @@
 `timescale 1ns/1ps
 
+`ifndef RST_GLITCH_FILTER_SV
+`define RST_GLITCH_FILTER_SV
+
+module rst_glitch_filter #(
+    parameter int FILTER_CYCLES = 3
+)(
+    input  wire clk,
+    input  wire rst_n_in,
+    input  wire test_mode,
+    output wire rst_n_out,
+    output wire glitch_detected
+);
+    (* ASYNC_REG = "TRUE" *) reg sync_1 = 1'b0;
+    (* ASYNC_REG = "TRUE" *) reg sync_2 = 1'b0;
+
+    reg [FILTER_CYCLES-1:0] sample_pipe = {FILTER_CYCLES{1'b0}};
+    reg rst_filtered = 1'b0;
+
+    always @(posedge clk) begin
+        sync_1      <= rst_n_in;
+        sync_2      <= sync_1;
+        sample_pipe <= {sample_pipe[FILTER_CYCLES-2:0], sync_2};
+    end
+
+    always @(posedge clk) begin
+        if (sync_1 == 1'b0) begin
+            rst_filtered <= 1'b0;
+        end else if (sample_pipe == {FILTER_CYCLES{1'b1}}) begin
+            rst_filtered <= 1'b1;
+        end
+    end
+
+    assign glitch_detected = (rst_filtered && !rst_n_in);
+    assign rst_n_out = test_mode ? rst_n_in : rst_filtered;
+
+endmodule
+
+`endif
+
 module top_module_axi (
     input  wire        clk,
     input  wire        rst_n,
     output wire        irq
 );
+
+    // Hardware Reset Glitch Filter & Synchronous Reset Tree
+    wire rst_n_filtered;
+    rst_glitch_filter #(
+        .FILTER_CYCLES(3)
+    ) u_rst_glitch_filter (
+        .clk             (clk),
+        .rst_n_in        (rst_n),
+        .test_mode       (1'b0),
+        .rst_n_out       (rst_n_filtered),
+        .glitch_detected ()
+    );
 
     wire [31:0] cpu_mem_addr;
     wire        cpu_mem_write;
@@ -102,7 +153,7 @@ module top_module_axi (
     (* dont_touch = "true" *)
     riscv_cpu u_cpu (
         .clk            (clk),
-        .rst_n          (rst_n),
+        .rst_n          (rst_n_filtered),
 
         .mem_addr       (cpu_mem_addr),
         .mem_write      (cpu_mem_write),
@@ -137,7 +188,7 @@ module top_module_axi (
         .C_M_AXI_DATA_WIDTH (32)
     ) u_cpu_axi_master (
         .clk           (clk),
-        .rst_n         (rst_n),
+        .rst_n         (rst_n_filtered),
 
         .mem_addr      (cpu_mem_addr),
         .mem_write     (cpu_mem_write),
@@ -176,7 +227,7 @@ module top_module_axi (
         .C_AXI_DATA_WIDTH (32)
     ) u_axi_crossbar (
         .aclk          (clk),
-        .aresetn       (rst_n),
+        .aresetn       (rst_n_filtered),
 
         // Master Input from CPU Bridge
         .s_axi_awaddr  (m_axi_awaddr),
@@ -259,7 +310,7 @@ module top_module_axi (
         .C_S_AXI_ADDR_WIDTH (32)
     ) u_dmem_axi (
         .aclk          (clk),
-        .aresetn       (rst_n),
+        .aresetn       (rst_n_filtered),
 
         .s_axi_awaddr  (s0_axi_awaddr),
         .s_axi_awprot  (s0_axi_awprot),
@@ -288,13 +339,14 @@ module top_module_axi (
 
     (* dont_touch = "true" *)
     secure_mac_axi #(
-        .IN_WIDTH            (8),
-        .OUT_WIDTH           (16),
-        .C_S_AXI_DATA_WIDTH  (32),
-        .C_S_AXI_ADDR_WIDTH  (32)
+        .IN_WIDTH               (8),
+        .OUT_WIDTH              (16),
+        .C_S_AXI_DATA_WIDTH     (32),
+        .C_S_AXI_ADDR_WIDTH     (32),
+        .USE_ADAPTIVE_THRESHOLD (1)
     ) u_secure_mac_axi (
         .aclk          (clk),
-        .aresetn       (rst_n),
+        .aresetn       (rst_n_filtered),
 
         .s_axi_awaddr  (s1_axi_awaddr),
         .s_axi_awprot  (s1_axi_awprot),

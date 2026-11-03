@@ -1,14 +1,65 @@
 """
-Bus Functional Model (BFM), Driver, and Scoreboard Framework for Cocotb Testbenches.
+Bus Functional Model (BFM), Driver, Scoreboard, and Timeout Utilities for Cocotb Testbenches.
 Provides:
-1. SoCDriver: High-level transactions for CPU IMEM loading, DMEM access, and MMIO register polling.
-2. MacGoldenModel: Pure Python reference model for Modulo-3 Residue Check & State Rollback.
-3. TransactionScoreboard: Asynchronous queue-based transaction comparison.
+1. wait_for_signal: Bounded signal polling helper preventing simulation hangs.
+2. wait_for_predicate: Bounded condition polling helper.
+3. to_signed, to_unsigned: Two's complement integer conversions.
+4. AxiLiteMasterBFM: Centralized BFM for AXI4-Lite Master transactions with timeout guards.
+5. SoCDriver: High-level transactions for CPU IMEM loading, DMEM access, and MMIO register polling.
+6. MacGoldenModel: Pure Python reference model for Modulo-3 Residue Check & State Rollback.
+7. TransactionScoreboard: Asynchronous queue-based transaction comparison.
 """
 
+from collections import deque
 import cocotb
 from cocotb.triggers import RisingEdge, FallingEdge, Timer, ClockCycles
-from collections import deque
+
+
+async def wait_for_signal(sig, value=1, timeout_cycles: int = 1000, clk=None, delta_delay_ns: float = 1.0):
+    """
+    Wait for a signal to equal a target value within a timeout cycle limit.
+    Checks current value first, then advances clock and waits delta_delay_ns settling time before re-checking.
+    Raises TimeoutError if condition is not met within timeout_cycles.
+    """
+    try:
+        if int(sig.value) == value:
+            return
+    except (ValueError, TypeError):
+        pass
+
+    for _ in range(timeout_cycles):
+        if clk is not None:
+            await RisingEdge(clk)
+            if delta_delay_ns > 0:
+                await Timer(delta_delay_ns, unit="ns")
+        else:
+            await Timer(1, unit="ns")
+        try:
+            val = int(sig.value)
+            if val == value:
+                return
+        except (ValueError, TypeError):
+            pass
+    name = getattr(sig, "_name", getattr(sig, "_path", "signal"))
+    raise TimeoutError(f"Signal {name} did not assert {value} within {timeout_cycles} cycles/steps!")
+
+
+async def wait_for_predicate(predicate, timeout_cycles: int = 1000, clk=None, msg: str = "Condition not met"):
+    """
+    Wait until predicate() evaluates to True within timeout_cycles.
+    Checks immediate condition first, then advances clock.
+    Raises TimeoutError if condition is not met within timeout_cycles.
+    """
+    if predicate():
+        return
+    for _ in range(timeout_cycles):
+        if clk is not None:
+            await RisingEdge(clk)
+        else:
+            await Timer(1, unit="ns")
+        if predicate():
+            return
+    raise TimeoutError(f"{msg} within {timeout_cycles} cycles/steps!")
 
 
 def to_signed(val: int, bits: int = 32) -> int:
@@ -24,6 +75,107 @@ def to_unsigned(val: int, bits: int = 32) -> int:
     """Convert signed integer to unsigned bit vector."""
     mask = (1 << bits) - 1
     return val & mask
+
+
+class AxiLiteMasterBFM:
+    """
+    Centralized Bus Functional Model for AXI4-Lite Master transactions.
+    Harden with bounded timeouts on all handshakes to prevent deadlocks.
+    """
+
+    def __init__(self, dut, aclk=None, aresetn=None):
+        self.dut = dut
+        self.log = dut._log
+        self.aclk = aclk if aclk is not None else getattr(dut, "aclk", getattr(dut, "clk", None))
+        self.aresetn = aresetn if aresetn is not None else getattr(dut, "aresetn", getattr(dut, "rst_n", None))
+
+    async def reset(self, cycles: int = 5):
+        """Active-low reset sequence."""
+        self.aresetn.value = 0
+        self.dut.s_axi_awvalid.value = 0
+        self.dut.s_axi_awaddr.value = 0
+        self.dut.s_axi_awprot.value = 0
+        self.dut.s_axi_wvalid.value = 0
+        self.dut.s_axi_wdata.value = 0
+        self.dut.s_axi_wstrb.value = 0
+        self.dut.s_axi_bready.value = 0
+        self.dut.s_axi_arvalid.value = 0
+        self.dut.s_axi_araddr.value = 0
+        self.dut.s_axi_arprot.value = 0
+        self.dut.s_axi_rready.value = 0
+
+        for _ in range(cycles):
+            await RisingEdge(self.aclk)
+        self.aresetn.value = 1
+        await RisingEdge(self.aclk)
+        self.log.info("[AXI BFM] System Reset released successfully.")
+
+    async def write(self, addr: int, data: int, wstrb: int = 0xF, expect_error: bool = False, timeout_cycles: int = 1000) -> int:
+        """Execute single 32-bit AXI4-Lite Write transaction with bounded timeout."""
+        await RisingEdge(self.aclk)
+        self.dut.s_axi_awaddr.value = addr & 0xFFFFFFFF
+        self.dut.s_axi_awprot.value = 0
+        self.dut.s_axi_awvalid.value = 1
+
+        self.dut.s_axi_wdata.value = data & 0xFFFFFFFF
+        self.dut.s_axi_wstrb.value = wstrb
+        self.dut.s_axi_wvalid.value = 1
+
+        aw_done = False
+        w_done = False
+
+        # Bounded wait for AWREADY and WREADY
+        for _ in range(timeout_cycles):
+            await RisingEdge(self.aclk)
+            if not aw_done and int(self.dut.s_axi_awready.value) == 1:
+                aw_done = True
+                self.dut.s_axi_awvalid.value = 0
+            if not w_done and int(self.dut.s_axi_wready.value) == 1:
+                w_done = True
+                self.dut.s_axi_wvalid.value = 0
+            if aw_done and w_done:
+                break
+        else:
+            raise TimeoutError(f"AXI Write to 0x{addr:08x} timed out waiting for AWREADY/WREADY within {timeout_cycles} cycles!")
+
+        # Wait for BVALID and send BREADY
+        self.dut.s_axi_bready.value = 1
+        await wait_for_signal(self.dut.s_axi_bvalid, value=1, timeout_cycles=timeout_cycles, clk=self.aclk)
+
+        bresp = int(self.dut.s_axi_bresp.value)
+        await RisingEdge(self.aclk)
+        self.dut.s_axi_bready.value = 0
+        if not expect_error:
+            assert bresp == 0, f"AXI Write to 0x{addr:08x} returned unexpected error ({bresp})"
+        else:
+            assert bresp != 0, f"AXI Write to 0x{addr:08x} expected error, but got OKAY"
+        return bresp
+
+    async def read(self, addr: int, expect_error: bool = False, timeout_cycles: int = 1000) -> int:
+        """Execute single 32-bit AXI4-Lite Read transaction with bounded timeout."""
+        await RisingEdge(self.aclk)
+        self.dut.s_axi_araddr.value = addr & 0xFFFFFFFF
+        self.dut.s_axi_arprot.value = 0
+        self.dut.s_axi_arvalid.value = 1
+
+        await wait_for_signal(self.dut.s_axi_arready, value=1, timeout_cycles=timeout_cycles, clk=self.aclk)
+
+        await RisingEdge(self.aclk)
+        self.dut.s_axi_arvalid.value = 0
+        self.dut.s_axi_rready.value = 1
+
+        await wait_for_signal(self.dut.s_axi_rvalid, value=1, timeout_cycles=timeout_cycles, clk=self.aclk)
+
+        rdata = int(self.dut.s_axi_rdata.value)
+        rresp = int(self.dut.s_axi_rresp.value)
+        await RisingEdge(self.aclk)
+        self.dut.s_axi_rready.value = 0
+
+        if not expect_error:
+            assert rresp == 0, f"AXI Read from 0x{addr:08x} returned unexpected error ({rresp})"
+        else:
+            assert rresp != 0, f"AXI Read from 0x{addr:08x} expected error, but got OKAY"
+        return rdata
 
 
 class SoCDriver:

@@ -1,0 +1,50 @@
+"""
+Runner for Challenger Parity Trap Test
+"""
+from pathlib import Path
+from run_benchmarks import IcarusTolerant
+
+test_dir = Path(__file__).resolve().parent
+root_dir = test_dir.parent.parent.parent
+
+sources = [
+    root_dir / "rtl" / "cpu" / "alu.sv",
+    root_dir / "rtl" / "cpu" / "branch_cmp.sv",
+    root_dir / "rtl" / "cpu" / "control_unit.sv",
+    root_dir / "rtl" / "cpu" / "hazard_unit_sva.sv",
+    root_dir / "rtl" / "cpu" / "hazard_unit.sv",
+    root_dir / "rtl" / "cpu" / "imem.sv",
+    root_dir / "rtl" / "cpu" / "dmem.sv",
+    root_dir / "rtl" / "cpu" / "instruction_decoder.sv",
+    root_dir / "rtl" / "cpu" / "pipe_if_id.sv",
+    root_dir / "rtl" / "cpu" / "pipe_id_ex.sv",
+    root_dir / "rtl" / "cpu" / "pipe_ex_mem.sv",
+    root_dir / "rtl" / "cpu" / "pipe_mem_wb.sv",
+    root_dir / "rtl" / "cpu" / "regfile.sv",
+    root_dir / "rtl" / "cpu" / "riscv_cpu.sv",
+    root_dir / "rtl" / "mac" / "secure_mac_sva.sv",
+    root_dir / "rtl" / "mac" / "ewma_tracker_sva.sv",
+    root_dir / "rtl" / "mac" / "ewma_tracker.sv",
+    root_dir / "rtl" / "mac" / "secure_mac.v",
+    root_dir / "rtl" / "top" / "top_module.v",
+]
+
+sim_build = test_dir / "sim_build_challenger_parity"
+runner = IcarusTolerant()
+runner.build(
+    sources=sources,
+    hdl_toplevel="top_module",
+    build_dir=sim_build,
+    build_args=["-g2012"],
+    waves=False,
+    always=True,
+)
+results_xml = sim_build / "results.xml"
+runner.test(
+    hdl_toplevel="top_module",
+    test_module="test_challenger_parity_trap",
+    test_dir=test_dir,
+    build_dir=sim_build,
+    results_xml=str(results_xml),
+    waves=False,
+)

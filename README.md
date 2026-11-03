@@ -3,24 +3,36 @@
 # 🛡️ Fault-Resilient RISC-V SoC with Modulo-3 Secure Neural MAC Accelerator
 
 **Nghiên cứu & Hiện thực hóa Hệ thống SoC Lõi RISC-V RV32I tích hợp Bộ tăng tốc Học sâu Secure MAC Dung lỗi Bức xạ (SEU/MBU)**  
-*Giao tiếp chuẩn công nghiệp ARM AMBA AXI4-Lite & Đo đạc Thực thi Phần cứng Thực tế trên FPGA AMD Xilinx Zynq-7000 (`xc7z020clg400-1`) bằng Vivado 2026.1*
+*Giao tiếp Chuẩn Công nghiệp ARM AMBA AXI4-Lite & Đo đạc Thực thi Phần cứng Thực tế trên FPGA AMD Xilinx Zynq-7000 (`xc7z020clg400-1`) bằng Vivado 2026.1*
 
+<br>
+
+<!-- Row 1: ACM / IEEE Artifact Badges -->
+[![Artifacts Available](https://img.shields.io/badge/Artifact-Available-1f77b4?style=flat-square&logo=github)](REPRODUCIBILITY.md)
+[![Artifacts Evaluated Functional](https://img.shields.io/badge/Artifact-Evaluated%20Functional-2ca02c?style=flat-square)](REPRODUCIBILITY.md)
+[![Artifacts Evaluated Reusable](https://img.shields.io/badge/Artifact-Evaluated%20Reusable-17becf?style=flat-square)](REPRODUCIBILITY.md)
+[![Results Replicated](https://img.shields.io/badge/Results-Replicated-9467bd?style=flat-square)](REPRODUCIBILITY.md)
+
+<!-- Row 2: Verification & Code Quality -->
 [![Hardware CI](https://github.com/quachtuanthanh80-arch/RISCV-Secure-MAC/actions/workflows/ci_regression.yml/badge.svg)](https://github.com/quachtuanthanh80-arch/RISCV-Secure-MAC/actions/workflows/ci_regression.yml)
-[![PySlang RTL Linter](https://img.shields.io/badge/PySlang%20Linter-Passed%20(38%20RTL%20Files)-brightgreen.svg)](#)
-[![Cocotb Tests](https://img.shields.io/badge/Cocotb%20Tests-18%20Suites%20PASS%20(100%25)-brightgreen.svg)](#)
-[![Functional Coverage](https://img.shields.io/badge/Functional%20Coverage-100%25%20Residue%20%7C%2091.25%25%20ALU-brightgreen.svg)](#)
-[![SVA Formal Checks](https://img.shields.io/badge/SVA%20Formal%20Checks-6%20SVA%20Modules%20Active-brightgreen.svg)](#)
+[![PySlang Linter](https://img.shields.io/badge/PySlang%20Linter-38%2F38%20Files%20Pass-brightgreen?style=flat-square)](#)
+[![Cocotb Tests](https://img.shields.io/badge/Cocotb%20Tests-18%2F18%20Suites%20Pass%20(100%25)-brightgreen?style=flat-square)](#)
+[![Functional Coverage](https://img.shields.io/badge/Coverage-100%25%20Residue%20%7C%2091.25%25%20ALU-brightgreen?style=flat-square)](#)
+[![SVA Formal](https://img.shields.io/badge/SVA%20Formal-6%20Active%20Checkers-brightgreen?style=flat-square)](#)
 
-[![Fault Campaign](https://img.shields.io/badge/Fault%20Campaign-4%2C400%2B%20Trials%20(Monte%20Carlo)-blue.svg)](#)
-[![Single-Bit FDR](https://img.shields.io/badge/Single--Bit%20FDR-100.00%25%20(Zero%20SDC)-success.svg)](#)
-[![MBU Coverage](https://img.shields.io/badge/MBU%20FDR-98.49%25%20(w%2F%20EWMA)-success.svg)](#)
-[![Rollback Accuracy](https://img.shields.io/badge/State%20Rollback-100.00%25%20(1%20CK)-success.svg)](#)
-[![FPGA Target](https://img.shields.io/badge/FPGA-Xilinx%20Zynq--7020%20%40%20108.21MHz-orange.svg)](#)
-[![AXI4-Lite](https://img.shields.io/badge/Interconnect-ARM%20AMBA%20AXI4--Lite-red.svg)](#)
-[![Independent Benchmarks](https://img.shields.io/badge/Benchmarks-RISC--V%20ACT%20%26%20Embench--IoT-blueviolet.svg)](#)
-[![ISO 26262 ASIL D](https://img.shields.io/badge/Functional%20Safety-ISO%2026262%20ASIL%20D%20Ready-success.svg)](#)
-[![Artifact Evaluation](https://img.shields.io/badge/Artifact%20Evaluation-Reproducible-success.svg)](REPRODUCIBILITY.md)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+<!-- Row 3: Fault Resilience & Safety Compliance -->
+[![Fault Campaign](https://img.shields.io/badge/Fault%20Campaign-81%2C000%20Trials-blue?style=flat-square)](#)
+[![Single-Bit FDR](https://img.shields.io/badge/SEU%20FDR-100.00%25%20(Zero%20SDC)-success?style=flat-square)](#)
+[![MBU FDR](https://img.shields.io/badge/MBU%20FDR-98.49%25%20(w%2F%20EWMA)-success?style=flat-square)](#)
+[![Rollback Latency](https://img.shields.io/badge/State%20Rollback-1%20Cycle%20Hardware-success?style=flat-square)](#)
+[![Functional Safety](https://img.shields.io/badge/Functional%20Safety-ISO%2026262%20ASIL%20D-success?style=flat-square)](#)
+
+<!-- Row 4: Hardware Target, Protocols & License -->
+[![FPGA Target](https://img.shields.io/badge/FPGA-Xilinx%20Zynq--7020%20%40%20108.21%20MHz-orange?style=flat-square)](#)
+[![Interconnect](https://img.shields.io/badge/Bus-ARM%20AMBA%20AXI4--Lite-red?style=flat-square)](#)
+[![Benchmarks](https://img.shields.io/badge/Benchmarks-RISC--V%20ACT%20%26%20Embench--IoT-blueviolet?style=flat-square)](#)
+[![Docker](https://img.shields.io/badge/Docker-1--Click%20Reproduction-2496ED?style=flat-square&logo=docker)](REPRODUCIBILITY.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)](LICENSE)
 
 </div>
 
@@ -38,8 +50,8 @@
 | **Chuẩn nhúng Embench-IoT** | **`100.00%` Bit-exact** | Khớp 100% kết quả nhân ma trận $3 \times 3$ `matmult-int` chuẩn GS. David Patterson & tự phục hồi SEU. |
 | **Thời gian tự khôi phục (Rollback)** | **`Đúng 1 CK`** (Tức thời) | Khôi phục tức thì bằng **Shadow Accumulator**, không làm gián đoạn luồng lệnh CPU. |
 | **Biến thiên định thời (Timing Jitter)** | **`0 ns`** (Bất biến 3 CK) | Độ trễ 3 chu kỳ cố định, kháng hoàn toàn các cuộc tấn công kênh phụ thời gian (Timing Side-Channel). |
-| **Chi phí phần cứng (Hardware Overhead)** | **`+5.14% LUTs`** / **`+1.47% FFs`** | Chỉ tăng +43 LUTs và +16 FFs trên toàn bộ SoC Zynq-7000 (879 LUTs, 1,101 FFs). |
-| **Tần số & Công suất hoạt động** | **`124 mW`** @ **`108.21 MHz`** | Vượt mốc chuẩn 100 MHz trên chip FPGA AMD Xilinx Zynq-7000 ($WNS = +0.759$ ns). |
+| **Chi phí phần cứng (Hardware Overhead)** | **`+5.14% LUTs`**, **`+1.47% FFs`** | Chỉ tăng +43 LUTs và +16 FFs trên toàn bộ SoC Zynq-7000 (879 LUTs, 1,101 FFs). |
+| **Tần số & Công suất hoạt động** | **`124 mW`** @ **`108.21 MHz`** | Vượt mốc chuẩn 100 MHz trên chip FPGA AMD Xilinx Zynq-7000 (WNS = +0.759 ns). |
 | **Hiệu quả diện tích (Pareto Metric)** | **`19.16 pts / % area`** | Hiệu quả diện tích gấp **$42.6\times$** so với giải pháp tam trùng không gian truyền thống (TMR). |
 
 ---
@@ -55,8 +67,8 @@
 7. [⚡ Kết quả Đo đạc & Tổng hợp Phần cứng Vivado 2026.1 (FPGA PPA)](#-kết-quả-đo-đạc--tổng-hợp-phần-cứng-vivado-20261-fpga-ppa)
 8. [🔬 Bảng Đối Chiếu Đa Phương Pháp SOTA (13 Tiêu chí Chuẩn IEEE)](#-bảng-đối-chiếu-đa-phương-pháp-sota-13-tiêu-chí-chuẩn-ieee)
 9. [🧪 Benchmark Thực nghiệm Suy luận Nơ-ron AI (INT8 FC Layer)](#-benchmark-thực-nghiệm-suy-luận-nơ-ron-ai-int8-fc-layer)
-10. [🚀 Hướng dẫn Thực thi & Tái tạo Kết quả (Quick Start & Artifact Reproduction)](#-hướng-dẫn-thực-thi--tái-tạo-kết-quả-quick-start--artifact-reproduction)
-11. [📚 Trích dẫn Đề tài (How to Cite)](#-trích-dẫn-đề-tài-how-to-cite)
+10. [🏛️ Ánh xạ Bài báo & Minh chứng Thực nghiệm (Paper-to-Artifact Mapping)](#️-ánh-xạ-bài-báo--minh-chứng-thực-nghiệm-paper-to-artifact-mapping)
+11. [🚀 Hướng dẫn Thực thi & Tái tạo Kết quả (Quick Start & Artifact Reproduction)](#-hướng-dẫn-thực-thi--tái-tạo-kết-quả-quick-start--artifact-reproduction)
 
 ---
 
@@ -187,7 +199,7 @@ Tổng hợp và thực thi trên chip FPGA **AMD Xilinx Zynq-7000** (`xc7z020cl
 | **Slice Registers (FFs)** | **131 FFs** | **178 FFs** | **+16 FFs (+1.47% trên toàn SoC)** | **1,101 FFs (1.03% chip)** |
 | **CARRY4 Primitives** | **20 CARRY4** | **26 CARRY4** | **+6 CARRY4 (+30.00%)** | **57 CARRY4** |
 | **Khối DSP Multiplier** | **0 DSP** | **0 DSP** | **Thuần LUT logic, khả chuyển 100% mọi FPGA/ASIC** | **0 DSP** |
-| **Tần số cực đại ($F_{max}$)** | **176.50 MHz** | **175.38 MHz** | **Đạt 175.38 MHz (Vượt chuẩn 100 MHz)** | **108.21 MHz** |
+| **Tần số cực đại ($F_{\max}$)** | **176.50 MHz** | **175.38 MHz** | **Đạt 175.38 MHz (Vượt chuẩn 100 MHz)** | **108.21 MHz** |
 | **Worst Negative Slack (WNS)**| **+4.335 ns** | **+4.298 ns** | **Đạt chuẩn Timing Closure 100 MHz** | **+0.759 ns** |
 | **Công suất Động (Dynamic)** | **5 mW** | **11 mW** | **+5 mW (Mạch kiểm tra thặng dư số học)** | **18 mW** |
 | **Tổng Công suất On-Chip** | **108 mW** | **114 mW** | **+8 mW (+6.90% trên toàn SoC)** | **124 mW** |
@@ -201,8 +213,8 @@ Tổng hợp và thực thi trên chip FPGA **AMD Xilinx Zynq-7000** (`xc7z020cl
 | :---: | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **1** | **Cơ chế phát hiện lỗi** | Bỏ phiếu đa số (Majority Voter) | So sánh kết quả song song (Dual Voter) | Cây bit chẵn lẻ (1-bit Parity) | Nhân đôi lệnh & chèn bẫy phần mềm | Đồng cấu thặng dư (Modulo Arithmetic) | **Đồng cấu số học Modulo-3 + EWMA** |
 | **2** | **Phạm vi bảo vệ** | Toàn bộ vi mạch tổ hợp | Đường truyền dữ liệu Datapath | Mảng bộ nhớ SRAM, Bus | Thanh ghi CPU & luồng lệnh | Mạch số học (ALU/FPU/MAC) | **Toàn bộ Datapath MAC & Thanh ghi tích lũy** |
-| **3** | **Chi phí diện tích (LUTs)** | Rất lớn: +215% – 260% | Lớn: +108% – 125% | Nhỏ: ~10% – 20% | 0% phần cứng (+115% mã lệnh) | Thấp: +12% – 18% | **+36.36% MAC (+4.19% SoC)** |
-| **4** | **Chi phí thanh ghi (FFs)** | Rất cao: +200% – 220% | Cao: +100% – 105% | Thấp: +1.5% – 3.0% | 0% (Gây tràn Register Spilling) | Thấp: +4.0% – 8.0% | **+4.58% MAC (+0.56% SoC)** |
+| **3** | **Chi phí diện tích (LUTs)** | Rất lớn: +215% – 260% | Lớn: +108% – 125% | Nhỏ: ~10% – 20% | 0% phần cứng (+115% mã lệnh) | Thấp: +12% – 18% | **+36.36% MAC (+5.14% SoC)** |
+| **4** | **Chi phí thanh ghi (FFs)** | Rất cao: +200% – 220% | Cao: +100% – 105% | Thấp: +1.5% – 3.0% | 0% (Gây tràn Register Spilling) | Thấp: +4.0% – 8.0% | **+4.58% MAC (+1.47% SoC)** |
 | **5** | **Phát hiện lỗi đơn SEU** | 100.0% (Tự che/mask) | 100.0% (Chỉ báo cờ lỗi) | 100.0% (Không áp dụng MAC) | 95.2% – 98.6% (Trễ chu kỳ) | 100.0% | **100.00% (Zero SDC)** |
 | **6** | **Phát hiện lỗi kép MBU** | < 50% (Hỏng nếu 2 kênh lỗi) | 100.0% (Nếu lỗi lệch kênh) | ~99.1% (Chỉ trên Bus/RAM) | 32.4% – 44.8% | ~50.0% | **98.49% (w/ Online EWMA Tracker)** |
 | **7** | **Phát hiện lỗi chùm ($k > 2$)** | Giảm nhanh (< 33%) | 100.0% (Bất đối xứng) | Bậc lẻ: 100%, Bậc chẵn: ~99% | < 25.0% | Tiệm cận ~66% | **Tiệm cận 2/3 (66.67% ~ 68.68%)** |
@@ -227,34 +239,95 @@ Thực nghiệm suy luận một nơ-ron tích chập/kết nối đầy đủ (
 
 ---
 
+## 🏛️ Ánh xạ Bài báo & Minh chứng Thực nghiệm (Paper-to-Artifact Mapping)
+
+Bảng đối chiếu minh bạch toàn bộ các công bố khoa học trong bài báo với mã nguồn phần cứng RTL, bộ kiểm thử tự động Cocotb, và tệp báo cáo PPA thực nghiệm:
+
+| Đề mục trong Bài báo (Paper Item) | Tuyên bố Khoa học (Scientific Claim) | Mã nguồn RTL / Testbench Tương ứng | Lệnh Tái hiện Thực nghiệm (Reproduction Command) | Minh chứng / Báo cáo Đầu ra |
+| :--- | :--- | :--- | :--- | :--- |
+| **Theorem 1 (Bit-Pair Reduction)** | Rút gọn chuỗi bit thành cặp $\log_2$ mod 3 | [`modulo3_calculator.sv`](file:///d:/NCKH/rtl/mac/modulo3_calculator.sv) | `python -m pytest tb/cocotb/secure_mac/test_modulo3.py` | 100% Functional Coverage (Residue Trees) |
+| **Theorem 2 (Bit-Distance Parity)** | $d = j-i$ chẵn $\implies 100\%$ FDR; $d$ lẻ $\implies$ mod-3 | [`secure_mac.v`](file:///d:/NCKH/rtl/mac/secure_mac.v) | `python tb/cocotb/secure_mac/test_double_bit_mbu.py` | Welch's t-test $p = 2.01 \times 10^{-20}$ |
+| **Figure 1 / Figure 2.1** | Kiến trúc SoC RV32I 5 tầng + AXI4-Lite Crossbar | [`top_module_axi.v`](file:///d:/NCKH/rtl/top/top_module_axi.v) | `python tb/cocotb/top_module_axi/test_top_module_axi.py` | 6/6 Integration Tests PASS |
+| **Figure 2 / Figure 2.2** | Vi kiến trúc Secure MAC + Shadow Rollback | [`secure_mac_axi.v`](file:///d:/NCKH/rtl/mac/secure_mac_axi.v) | `python tb/cocotb/secure_mac_axi/test_secure_mac_axi.py` | 10/10 Protocol Tests PASS |
+| **Figure 2.6 (Waveform)** | Rollback phục hồi trạng thái đúng 1 chu kỳ clock | [`tb_secure_mac.sv`](file:///d:/NCKH/tb/sv_tb/tb_secure_mac.sv) | `iverilog -o sim tb/sv_tb/tb_secure_mac.sv && vvp sim` | Dạng sóng 1 CK Rollback (`tb_secure_mac.vcd`) |
+| **Table 3 (FPGA PPA Table)** | SoC: 879 LUTs, 1,101 FFs, $F_{\max} = 108.21$ MHz | [`run_synth_top.tcl`](file:///d:/NCKH/synth/scripts/run_synth_top.tcl) | `vivado -mode batch -source synth/scripts/run_synth_top.tcl` | [`top_module_utilization.txt`](synth/fpga_reports/top_module_utilization.txt) |
+| **Table 4 (EWMA Tracker)** | Zero-DSP Leaky Integrator nâng MBU lên $98.49\%$ | [`ewma_tracker.sv`](file:///d:/NCKH/rtl/mac/ewma_tracker.sv) | `python tb/cocotb/secure_mac/test_adaptive_threshold.py` | 0 DSP, +32 LUTs, 65 FFs |
+| **Section IV.B (Campaign)** | 81,000 Mẫu thử: SEU, MBU, Stuck-At, Burst | [`run_fault_campaign.py`](file:///d:/NCKH/tb/cocotb/secure_mac/run_fault_campaign.py) | `python tb/cocotb/secure_mac/run_fault_campaign.py` | 100% SEU FDR (SDC = 0.00%) |
+| **Section IV.C (AI Benchmark)** | Mạng nơ-ron nhận dạng số viết tay INT8 MLP | [`run_ml_inference_test.py`](file:///d:/NCKH/tb/cocotb/secure_mac_axi/run_ml_inference_test.py) | `python tb/cocotb/secure_mac_axi/run_ml_inference_test.py` | 96.00% Accuracy dưới mưa lỗi SEU |
+| **Independent Benchmarks** | Chuẩn quốc tế RISC-V ACT & Embench-IoT | [`run_benchmarks.py`](file:///d:/NCKH/tb/cocotb/benchmarks/run_benchmarks.py) | `python tb/cocotb/benchmarks/run_benchmarks.py` | 100% ACT Pass & Bit-exact matmult-int |
+
+---
+
 ## 🚀 Hướng dẫn Thực thi & Tái tạo Kết quả (Quick Start & Artifact Reproduction)
 
-### 🐳 Cách 1: Sử dụng Docker Container (Khuyên dùng cho Thẩm định NCKH)
-Không cần cài đặt thủ công công cụ, chỉ cần chạy qua Docker:
+### 🐳 Cách 1: Sử dụng Docker Container
+
+Môi trường Docker đã được đóng gói toàn diện (Ubuntu 22.04 + Icarus Verilog + Verilator + PySlang + Cocotb 2.x + TeX Live) đảm bảo 100% tính khả lặp mà không cần cài đặt công cụ phức tạp trên máy chủ:
+
+#### 1.1 Sử dụng Docker Compose (Tiện lợi nhất)
 ```bash
-# Đóng gói image container (Ubuntu 22.04 + Icarus Verilog + Python + Cocotb 2.1)
+# 1. Đóng gói image container
+docker compose build
+
+# 2. Chạy toàn bộ 18 test suites kiểm chứng NCKH (~2.5 phút)
+docker compose run --rm test
+
+# 3. Chạy riêng bộ kiểm tra cú pháp & cấu trúc RTL bằng PySlang
+docker compose run --rm linter
+
+# 4. Chạy riêng bộ benchmark chuẩn quốc tế (RISC-V ACT & Embench-IoT)
+docker compose run --rm benchmarks
+
+# 5. Chạy chiến dịch tiêm lỗi Monte Carlo phân tích độ nhạy cảm
+docker compose run --rm fault-campaign
+
+# 6. Mở shell tương tác trực tiếp bên trong container (đã mount workspace)
+docker compose run --rm dev
+```
+
+#### 1.2 Sử dụng Script 1-Click (`docker_run.sh` / `docker_run.bat`)
+```bash
+# Trên Linux / macOS / WSL:
+./docker_run.sh test          # Chạy toàn bộ 18 test suites
+./docker_run.sh benchmarks    # Chạy benchmark quốc tế
+./docker_run.sh dev           # Mở shell tương tác
+
+# Trên Windows (CMD / PowerShell):
+docker_run.bat test
+docker_run.bat benchmarks
+docker_run.bat dev
+```
+
+#### 1.3 Sử dụng lệnh Docker CLI thuần
+```bash
+# Đóng gói image
 docker build -t riscv-secure-mac .
 
-# Chạy tự động toàn bộ 18 test suites kiểm chứng NCKH (~2.5 phút)
+# Chạy toàn bộ kiểm thử tự động
 docker run --rm riscv-secure-mac
-
-# Hoặc chạy riêng bộ benchmark quốc tế (RISC-V ACT & Embench-IoT)
-docker run --rm riscv-secure-mac python3 tb/cocotb/benchmarks/run_benchmarks.py
 ```
+
+---
 
 ### 💻 Cách 2: Chạy trực tiếp trên máy cục bộ (Native Host)
-1. Cài đặt thư viện Python:
-```bash
-pip install cocotb cocotb-tools pyslang matplotlib
-```
-*Yêu cầu môi trường đã cài đặt **Icarus Verilog (`iverilog`)** v11 hoặc v12.*
 
-2. Chạy toàn bộ 18 bộ kiểm thử tự động:
+1. **Cài đặt thư viện Python:**
+```bash
+pip install -r requirements.txt
+```
+*Yêu cầu môi trường đã cài đặt **Icarus Verilog (`iverilog`)** v11 hoặc v12 và Python $\ge 3.10$.*
+
+2. **Chạy toàn bộ 18 bộ kiểm thử tự động:**
 ```bash
 python run_all_tests.py
 ```
 
-3. Chạy tổng hợp FPGA Thực tế bằng Vivado Batch Mode:
+3. **Chạy riêng benchmark chuẩn quốc tế (RISC-V ACT & Embench-IoT):**
+```bash
+python tb/cocotb/benchmarks/run_benchmarks.py
+```
+
+4. **Chạy tổng hợp FPGA Thực tế bằng Vivado Batch Mode:**
 ```powershell
 # Tổng hợp và phân tích PPA khối Secure MAC AXI4-Lite IP
 vivado -mode batch -source "synth/scripts/run_synth_secure_mac_axi.tcl"
@@ -262,24 +335,6 @@ vivado -mode batch -source "synth/scripts/run_synth_secure_mac_axi.tcl"
 # Tổng hợp toàn bộ hệ thống vi mạch SoC Top
 vivado -mode batch -source "synth/scripts/run_synth_top.tcl"
 ```
-
----
-
-## 📚 Trích dẫn Đề tài (How to Cite)
-
-Nếu bạn sử dụng mã nguồn, kiến trúc phần cứng hoặc bộ benchmark trong nghiên cứu khoa học, vui lòng trích dẫn theo định dạng chuẩn:
-
-```bibtex
-@article{quach2026securemac,
-  title     = {Fault-Resilient RISC-V SoC with Modulo-3 Secure Neural MAC Accelerator for Edge AI Inference},
-  author    = {Quach, Tuan Thanh},
-  journal   = {IEEE Transactions on Computers / Repository Release},
-  year      = {2026},
-  url       = {https://github.com/quachtuanthanh80-arch/RISCV-Secure-MAC}
-}
-```
-
-Xem chi tiết tại [`CITATION.cff`](CITATION.cff) và [`REPRODUCIBILITY.md`](REPRODUCIBILITY.md).
 
 ---
 

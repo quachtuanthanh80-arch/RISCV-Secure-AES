@@ -15,7 +15,16 @@ import random
 import json
 import csv
 from pathlib import Path
+import sys
 from mac_coverage import sample_mac_operands, sample_fault_injection, print_coverage_report
+
+_common_dir = str(Path(__file__).resolve().parent.parent / "common")
+_tb_common_dir = str(Path(__file__).resolve().parent.parent.parent / "common")
+for _p in [_common_dir, _tb_common_dir]:
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from bfm_soc import wait_for_signal
 
 
 def to_signed(val, bits):
@@ -70,9 +79,8 @@ async def execute_mac_op(dut, a_val, b_val, c_val, fault_target=None, fault_mask
         sig.value = int(sig.value) ^ fault_mask
 
     # 3. Advance until output is valid (Output Valid & Rollback decision)
-    while int(dut.valid.value) == 0:
-        await RisingEdge(dut.clk)
-        await Timer(1, unit="ns")
+    await wait_for_signal(dut.valid, value=1, timeout_cycles=1000, clk=dut.clk)
+    await Timer(1, unit="ns")
 
     end_cycle_time = cocotb.utils.get_sim_time('ns')
     latency_cycles = int((end_cycle_time - start_cycle_time) / 10)  # Clock period = 10ns

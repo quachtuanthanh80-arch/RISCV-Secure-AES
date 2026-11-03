@@ -18,6 +18,7 @@ sim_build/
 *.fst
 results.xml
 *.result.xml
+junit_*.xml
 a.out
 sim_output_vivado.txt
 
@@ -97,6 +98,8 @@ tools/verify_paper.py
 tools/analysis/audit_figures_data.py
 tools/analysis/recreate_vivado_waveform.py
 tools/ml_analysis/plot_bit_vulnerability_bar.py
+tools/generate_html_preview.py
+tools/research/
 
 # 4. Generated Artifacts, Binary Checkpoints, Bitstreams, Datasets & Archives
 *.bit

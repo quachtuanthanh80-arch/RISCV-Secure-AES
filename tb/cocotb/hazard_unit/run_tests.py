@@ -13,6 +13,7 @@ def test_hazard_unit_runner():
     root_dir = test_dir.parent.parent.parent  # D:/NCKH
 
     sources = [
+        root_dir / "rtl" / "cpu" / "hazard_unit_sva.sv",
         root_dir / "rtl" / "cpu" / "hazard_unit.sv",
     ]
     for src in sources:

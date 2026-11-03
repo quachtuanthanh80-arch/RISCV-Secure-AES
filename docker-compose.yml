@@ -1,0 +1,83 @@
+# ==============================================================================
+# Docker Compose for RISCV-Secure-MAC Hardware Research & Verification
+# ==============================================================================
+
+services:
+  # 1. Master Regression Test Suite (Default)
+  test:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: riscv-secure-mac:latest
+    container_name: riscv_secure_mac_test
+    volumes:
+      - .:/workspace
+    working_dir: /workspace
+    command: ["python3", "run_all_tests.py"]
+
+  # 2. PySlang RTL Syntax & Elaboration Linter
+  linter:
+    image: riscv-secure-mac:latest
+    container_name: riscv_secure_mac_linter
+    volumes:
+      - .:/workspace
+    working_dir: /workspace
+    command: ["python3", "tools/linting/run_full_linter.py"]
+    depends_on:
+      - test
+
+  # 3. Independent Benchmarks (RISC-V ACT & Embench-IoT)
+  benchmarks:
+    image: riscv-secure-mac:latest
+    container_name: riscv_secure_mac_benchmarks
+    volumes:
+      - .:/workspace
+    working_dir: /workspace
+    command: ["python3", "tb/cocotb/benchmarks/run_benchmarks.py"]
+    depends_on:
+      - test
+
+  # 4. Statistical Fault Injection Campaign (Cocotb 4,400+ Trials)
+  fault-campaign:
+    image: riscv-secure-mac:latest
+    container_name: riscv_secure_mac_faults
+    volumes:
+      - .:/workspace
+    working_dir: /workspace
+    command: ["python3", "tb/cocotb/secure_mac/run_fault_campaign.py"]
+    depends_on:
+      - test
+
+  # 5. Paper PDF Compilation (LaTeX + BibTeX in Container)
+  paper:
+    image: riscv-secure-mac:latest
+    container_name: riscv_secure_mac_paper
+    volumes:
+      - .:/workspace
+    working_dir: /workspace/paper
+    command: >
+      bash -c "
+        pdflatex -interaction=nonstopmode main_onecolumn.tex &&
+        bibtex main_onecolumn &&
+        pdflatex -interaction=nonstopmode main_onecolumn.tex &&
+        pdflatex -interaction=nonstopmode main_8pages.tex &&
+        bibtex main_8pages &&
+        pdflatex -interaction=nonstopmode main_8pages.tex &&
+        pdflatex -interaction=nonstopmode main.tex &&
+        bibtex main &&
+        pdflatex -interaction=nonstopmode main.tex &&
+        echo '[SUCCESS] All 3 paper PDFs compiled successfully in Docker!'
+      "
+    depends_on:
+      - test
+
+  # 6. Interactive Development & Simulation Shell
+  dev:
+    image: riscv-secure-mac:latest
+    container_name: riscv_secure_mac_dev
+    volumes:
+      - .:/workspace
+    working_dir: /workspace
+    stdin_open: true
+    tty: true
+    command: ["/bin/bash"]

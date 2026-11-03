@@ -13,107 +13,16 @@ from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, ClockCycles, FallingEdge, Timer
 
 
-class AxiLiteMasterBFM:
-    """Bus Functional Model for AXI4-Lite Master transactions."""
+import sys
+from pathlib import Path
 
-    def __init__(self, dut):
-        self.dut = dut
-        self.log = dut._log
+_common_dir = str(Path(__file__).resolve().parent.parent / "common")
+_tb_common_dir = str(Path(__file__).resolve().parent.parent.parent / "common")
+for _p in [_common_dir, _tb_common_dir]:
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-    async def reset(self, cycles: int = 5):
-        """Active-low reset sequence."""
-        self.dut.aresetn.value = 0
-        self.dut.s_axi_awvalid.value = 0
-        self.dut.s_axi_awaddr.value = 0
-        self.dut.s_axi_awprot.value = 0
-        self.dut.s_axi_wvalid.value = 0
-        self.dut.s_axi_wdata.value = 0
-        self.dut.s_axi_wstrb.value = 0
-        self.dut.s_axi_bready.value = 0
-        self.dut.s_axi_arvalid.value = 0
-        self.dut.s_axi_araddr.value = 0
-        self.dut.s_axi_arprot.value = 0
-        self.dut.s_axi_rready.value = 0
-
-        for _ in range(cycles):
-            await RisingEdge(self.dut.aclk)
-        self.dut.aresetn.value = 1
-        await RisingEdge(self.dut.aclk)
-        self.log.info("[AXI BFM] System Reset released successfully.")
-
-    async def write(self, addr: int, data: int, wstrb: int = 0xF, expect_error: bool = False) -> int:
-        """Execute single 32-bit AXI4-Lite Write transaction."""
-        await RisingEdge(self.dut.aclk)
-        self.dut.s_axi_awaddr.value = addr & 0xFFFFFFFF
-        self.dut.s_axi_awprot.value = 0
-        self.dut.s_axi_awvalid.value = 1
-
-        self.dut.s_axi_wdata.value = data & 0xFFFFFFFF
-        self.dut.s_axi_wstrb.value = wstrb
-        self.dut.s_axi_wvalid.value = 1
-
-        aw_done = False
-        w_done = False
-
-        # Wait for AWREADY and WREADY
-        while not (aw_done and w_done):
-            await RisingEdge(self.dut.aclk)
-            if not aw_done and int(self.dut.s_axi_awready.value) == 1:
-                aw_done = True
-                self.dut.s_axi_awvalid.value = 0
-            if not w_done and int(self.dut.s_axi_wready.value) == 1:
-                w_done = True
-                self.dut.s_axi_wvalid.value = 0
-
-        # Wait for BVALID and send BREADY
-        self.dut.s_axi_bready.value = 1
-        while int(self.dut.s_axi_bvalid.value) == 0:
-            await RisingEdge(self.dut.aclk)
-
-        bresp = int(self.dut.s_axi_bresp.value)
-        await RisingEdge(self.dut.aclk)
-        self.dut.s_axi_bready.value = 0
-        if not expect_error:
-            assert bresp == 0, f"AXI Write to 0x{addr:08x} returned unexpected error ({bresp})"
-        else:
-            assert bresp != 0, f"AXI Write to 0x{addr:08x} expected error, but got OKAY"
-        return bresp
-
-    async def read(self, addr: int, expect_error: bool = False) -> int:
-        """Execute single 32-bit AXI4-Lite Read transaction."""
-        await RisingEdge(self.dut.aclk)
-        self.dut.s_axi_araddr.value = addr & 0xFFFFFFFF
-        self.dut.s_axi_arprot.value = 0
-        self.dut.s_axi_arvalid.value = 1
-
-        while int(self.dut.s_axi_arready.value) == 0:
-            await RisingEdge(self.dut.aclk)
-
-        await RisingEdge(self.dut.aclk)
-        self.dut.s_axi_arvalid.value = 0
-        self.dut.s_axi_rready.value = 1
-
-        while int(self.dut.s_axi_rvalid.value) == 0:
-            await RisingEdge(self.dut.aclk)
-
-        rdata = int(self.dut.s_axi_rdata.value)
-        rresp = int(self.dut.s_axi_rresp.value)
-        await RisingEdge(self.dut.aclk)
-        self.dut.s_axi_rready.value = 0
-
-        if not expect_error:
-            assert rresp == 0, f"AXI Read from 0x{addr:08x} returned unexpected error ({rresp})"
-        else:
-            assert rresp != 0, f"AXI Read from 0x{addr:08x} expected error, but got OKAY"
-        return rdata
-
-
-def to_signed(val: int, bits: int = 16) -> int:
-    mask = (1 << bits) - 1
-    val = val & mask
-    if val >= (1 << (bits - 1)):
-        return val - (1 << bits)
-    return val
+from bfm_soc import AxiLiteMasterBFM, wait_for_signal, to_signed, to_unsigned
 
 
 @cocotb.test()

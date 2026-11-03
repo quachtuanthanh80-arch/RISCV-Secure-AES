@@ -17,7 +17,9 @@ set report_dir "$proj_dir/synth/fpga_reports"
 file mkdir $report_dir
 
 # Configuration: Target Part & Clock Constraint (200 MHz / 5.0 ns period)
-set target_part "xc7z020clg400-1"
+if {![info exists target_part]} {
+    set target_part "xc7a35tcsg324-1"
+}
 set clk_period  5.0
 
 set mac_list {

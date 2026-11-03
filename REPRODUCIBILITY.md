@@ -136,18 +136,4 @@ vivado -mode batch -source synth/scripts/run_synth_comparative_macs.tcl
 
 All resulting timing, utilization, and power reports are output to `synth/fpga_reports/`.
 
----
 
-## 6. Citation
-
-If you use this artifact in your research, please cite:
-
-```bibtex
-@article{quach2026securemac,
-  title     = {Fault-Resilient RISC-V SoC with Modulo-3 Secure Neural MAC Accelerator for Edge AI Inference},
-  author    = {Quach, Tuan Thanh},
-  journal   = {IEEE Transactions on Computers / Repository Release},
-  year      = {2026},
-  url       = {https://github.com/quachtuanthanh80-arch/RISCV-Secure-MAC}
-}
-```

@@ -59,16 +59,31 @@ module secure_mac #(
     output logic                                fault_detected,
     output logic                                valid,
     output logic                                rollback,
+    output logic                                shadow_acc_corrupted,
     output logic signed [OUT_WIDTH-1:0]         ewma_mean_out,   // Online EWMA mean telemetry
     output logic signed [OUT_WIDTH-1:0]         ewma_mad_out,    // Online EWMA MAD telemetry
     output logic signed [OUT_WIDTH-1:0]         active_threshold_out
 );
+
+    // 32-bit Galois LFSR for Side-Channel Random Masking / Pre-charging
+    logic [31:0] lfsr_reg;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            lfsr_reg <= 32'hACE1_2026;
+        end else begin
+            lfsr_reg <= {lfsr_reg[30:0], 1'b0} ^ (lfsr_reg[31] ? 32'h0020_0007 : 32'd0);
+        end
+    end
 
     // Stage 1: Thanh ghi ngõ vào & Dual-rail control
     logic signed [IN_WIDTH-1:0]  reg_a, reg_b;
     logic signed [OUT_WIDTH-1:0] reg_c;
     logic                        valid_d1;
     logic                        valid_d1_n; // Dual-rail complementary control register for ISO 26262 ASIL D
+    logic                        valid_d2;
+    logic                        valid_d3;
+
+    wire pipe_active = start | valid_d1 | valid_d2 | valid_d3;
 
     wire signed [2*IN_WIDTH-1:0] product;
 
@@ -86,6 +101,10 @@ module secure_mac #(
                 reg_a <= a;
                 reg_b <= b;
                 reg_c <= c;
+            end else if (!pipe_active) begin
+                reg_a <= lfsr_reg[IN_WIDTH-1:0];
+                reg_b <= lfsr_reg[2*IN_WIDTH-1:IN_WIDTH];
+                reg_c <= lfsr_reg[OUT_WIDTH-1:0];
             end
         end
     end
@@ -108,7 +127,6 @@ module secure_mac #(
     logic signed [OUT_WIDTH-1:0]  pipe_c;
     logic [3:0]                   pipe_ab_mod3;
     logic [1:0]                   pipe_c_mod3;
-    logic                         valid_d2;
     logic                         valid_d2_n;
 
     always_ff @(posedge clk or negedge rst_n) begin
@@ -127,6 +145,11 @@ module secure_mac #(
                 pipe_c       <= reg_c;
                 pipe_ab_mod3 <= ab_mod3_product;
                 pipe_c_mod3  <= c_mod3;
+            end else if (!pipe_active) begin
+                pipe_product <= lfsr_reg[2*IN_WIDTH-1:0];
+                pipe_c       <= lfsr_reg[OUT_WIDTH-1:0];
+                pipe_ab_mod3 <= '0;
+                pipe_c_mod3  <= '0;
             end
         end
     end
@@ -172,7 +195,6 @@ module secure_mac #(
     logic [1:0]                  pipe_out_mod3;
     logic [1:0]                  pipe_expected_mod3;
     logic                        pipe_prod_mismatch;
-    logic                        valid_d3;
     logic                        valid_d3_n;
 
     always_ff @(posedge clk or negedge rst_n) begin
@@ -191,6 +213,11 @@ module secure_mac #(
                 pipe_out_mod3      <= stage2_out_mod3;
                 pipe_expected_mod3 <= stage2_expected_mod3;
                 pipe_prod_mismatch <= stage2_prod_mismatch;
+            end else if (!pipe_active) begin
+                pipe_mac_result    <= lfsr_reg[OUT_WIDTH-1:0];
+                pipe_out_mod3      <= '0;
+                pipe_expected_mod3 <= '0;
+                pipe_prod_mismatch <= 1'b0;
             end
         end
     end
@@ -246,33 +273,54 @@ module secure_mac #(
     // Disagreement trigger: Modulo-3 sai lệch (tổng hoặc tích) | Vượt biên biên độ | Lỗi điều khiển
     wire disagreement = mod3_mismatch | pipe_prod_mismatch | range_anomaly | control_fault;
 
-    // Stage 4: Chốt ngõ ra & Phục hồi Rollback
+    // Stage 4: Chốt ngõ ra & Phục hồi Rollback (F18 Complementary Inverted Shadow Accumulator)
     logic signed [OUT_WIDTH-1:0] shadow_accumulator;
+    logic signed [OUT_WIDTH-1:0] shadow_acc_n;
+    logic                        sticky_shadow_corrupted;
+
+    wire shadow_acc_valid = (shadow_accumulator == ~shadow_acc_n);
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            out                <= '0;
-            shadow_accumulator <= '0;
-            fault_detected     <= 1'b0;
-            rollback           <= 1'b0;
-            valid              <= 1'b0;
+            out                     <= '0;
+            shadow_accumulator      <= '0;
+            shadow_acc_n            <= ~{OUT_WIDTH{1'b0}};
+            fault_detected          <= 1'b0;
+            rollback                <= 1'b0;
+            valid                   <= 1'b0;
+            shadow_acc_corrupted    <= 1'b0;
+            sticky_shadow_corrupted <= 1'b0;
         end else begin
             valid <= valid_d3 & (~control_fault);
             if (valid_d3 || control_fault) begin
                 if (disagreement) begin
-                    // Phát hiện lỗi -> Phục hồi trạng thái cũ (Rollback tức thời)
-                    out            <= shadow_accumulator;
-                    fault_detected <= 1'b1;
-                    rollback       <= 1'b1;
+                    // Phát hiện lỗi -> Kiểm tra tính toàn vẹn của shadow accumulator
+                    if (!shadow_acc_valid) begin
+                        // Checkpoint shadow accumulator bị lỗi / tấn công -> Khóa ngõ ra, báo động
+                        out                     <= '0;
+                        fault_detected          <= 1'b1;
+                        rollback                <= 1'b0;
+                        shadow_acc_corrupted    <= 1'b1;
+                        sticky_shadow_corrupted <= 1'b1;
+                    end else begin
+                        // Phục hồi trạng thái cũ (Rollback tức thời về shadow checkpoint)
+                        out                     <= shadow_accumulator;
+                        fault_detected          <= 1'b1;
+                        rollback                <= 1'b1;
+                        shadow_acc_corrupted    <= 1'b0;
+                    end
                 end else begin
-                    out                 <= pipe_mac_result;
-                    shadow_accumulator  <= pipe_mac_result;
-                    fault_detected      <= 1'b0;
-                    rollback            <= 1'b0;
+                    out                     <= pipe_mac_result;
+                    shadow_accumulator      <= pipe_mac_result;
+                    shadow_acc_n            <= ~pipe_mac_result;
+                    fault_detected          <= 1'b0;
+                    rollback                <= 1'b0;
+                    shadow_acc_corrupted    <= 1'b0;
                 end
             end else begin
-                fault_detected <= 1'b0;
-                rollback       <= 1'b0;
+                fault_detected       <= 1'b0;
+                rollback             <= 1'b0;
+                shadow_acc_corrupted <= 1'b0;
             end
         end
     end

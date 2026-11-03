@@ -11,6 +11,15 @@ import cocotb
 from cocotb.triggers import RisingEdge, FallingEdge, Timer, ClockCycles
 from cocotb.clock import Clock
 from pathlib import Path
+import sys
+
+_common_dir = str(Path(__file__).resolve().parent.parent / "common")
+_tb_common_dir = str(Path(__file__).resolve().parent.parent.parent / "common")
+for _p in [_common_dir, _tb_common_dir]:
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from bfm_soc import wait_for_signal
 
 
 async def reset_dut(dut, cycles=5):
@@ -174,9 +183,8 @@ async def test_axi_soc_fault_injection(dut):
     await ClockCycles(dut.clk, 2)
     dut.rst_n.value = 1
 
-    # Wait until MAC starts computing (valid_d1 in secure_mac_core becomes 1)
-    while int(dut.u_secure_mac_axi.u_secure_mac_core.valid_d1.value) == 0:
-        await RisingEdge(dut.clk)
+    # Wait until MAC starts computing (valid_d2 in secure_mac_core becomes 1, pipe_product latched)
+    await wait_for_signal(dut.u_secure_mac_axi.u_secure_mac_core.valid_d2, value=1, timeout_cycles=1000, clk=dut.clk)
 
     # At this moment, pipe_product is latched into stage 2 and valid_d2 is 1
     await Timer(1, unit="ns")
@@ -307,9 +315,8 @@ async def test_axi_soc_irq_clear_and_recovery(dut):
     await ClockCycles(dut.clk, 2)
     dut.rst_n.value = 1
 
-    # Wait until MAC starts computing
-    while int(dut.u_secure_mac_axi.u_secure_mac_core.valid_d1.value) == 0:
-        await RisingEdge(dut.clk)
+    # Wait until MAC starts computing stage 2
+    await wait_for_signal(dut.u_secure_mac_axi.u_secure_mac_core.valid_d2, value=1, timeout_cycles=1000, clk=dut.clk)
 
     # Inject transient fault
     await Timer(1, unit="ns")

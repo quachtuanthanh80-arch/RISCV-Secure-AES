@@ -28,98 +28,15 @@ from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, FallingEdge, ClockCycles, Timer
 
 
-class AxiLiteMasterBFM:
-    """Bus Functional Model for AXI4-Lite Master transactions."""
+import sys
 
-    def __init__(self, dut):
-        self.dut = dut
-        self.log = dut._log
+_common_dir = str(Path(__file__).resolve().parent.parent / "common")
+_tb_common_dir = str(Path(__file__).resolve().parent.parent.parent / "common")
+for _p in [_common_dir, _tb_common_dir]:
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-    async def reset(self, cycles: int = 5):
-        """Active-low reset sequence."""
-        self.dut.aresetn.value = 0
-        self.dut.s_axi_awvalid.value = 0
-        self.dut.s_axi_awaddr.value = 0
-        self.dut.s_axi_awprot.value = 0
-        self.dut.s_axi_wvalid.value = 0
-        self.dut.s_axi_wdata.value = 0
-        self.dut.s_axi_wstrb.value = 0
-        self.dut.s_axi_bready.value = 0
-        self.dut.s_axi_arvalid.value = 0
-        self.dut.s_axi_araddr.value = 0
-        self.dut.s_axi_arprot.value = 0
-        self.dut.s_axi_rready.value = 0
-
-        for _ in range(cycles):
-            await RisingEdge(self.dut.aclk)
-        self.dut.aresetn.value = 1
-        await RisingEdge(self.dut.aclk)
-
-    async def write(self, addr: int, data: int, wstrb: int = 0xF) -> int:
-        """Execute single 32-bit AXI4-Lite Write transaction."""
-        await RisingEdge(self.dut.aclk)
-        self.dut.s_axi_awaddr.value = addr & 0xFFFFFFFF
-        self.dut.s_axi_awprot.value = 0
-        self.dut.s_axi_awvalid.value = 1
-        self.dut.s_axi_wdata.value = data & 0xFFFFFFFF
-        self.dut.s_axi_wstrb.value = wstrb
-        self.dut.s_axi_wvalid.value = 1
-
-        aw_done = False
-        w_done = False
-
-        while not (aw_done and w_done):
-            await RisingEdge(self.dut.aclk)
-            if not aw_done and int(self.dut.s_axi_awready.value) == 1:
-                aw_done = True
-                self.dut.s_axi_awvalid.value = 0
-            if not w_done and int(self.dut.s_axi_wready.value) == 1:
-                w_done = True
-                self.dut.s_axi_wvalid.value = 0
-
-        self.dut.s_axi_bready.value = 1
-        while int(self.dut.s_axi_bvalid.value) == 0:
-            await RisingEdge(self.dut.aclk)
-
-        bresp = int(self.dut.s_axi_bresp.value)
-        await RisingEdge(self.dut.aclk)
-        self.dut.s_axi_bready.value = 0
-        return bresp
-
-    async def read(self, addr: int) -> int:
-        """Execute single 32-bit AXI4-Lite Read transaction."""
-        await RisingEdge(self.dut.aclk)
-        self.dut.s_axi_araddr.value = addr & 0xFFFFFFFF
-        self.dut.s_axi_arprot.value = 0
-        self.dut.s_axi_arvalid.value = 1
-
-        while int(self.dut.s_axi_arready.value) == 0:
-            await RisingEdge(self.dut.aclk)
-
-        await RisingEdge(self.dut.aclk)
-        self.dut.s_axi_arvalid.value = 0
-        self.dut.s_axi_rready.value = 1
-
-        while int(self.dut.s_axi_rvalid.value) == 0:
-            await RisingEdge(self.dut.aclk)
-
-        rdata = int(self.dut.s_axi_rdata.value)
-        await RisingEdge(self.dut.aclk)
-        self.dut.s_axi_rready.value = 0
-        return rdata
-
-
-def to_signed(val: int, bits: int = 16) -> int:
-    mask = (1 << bits) - 1
-    val = val & mask
-    if val >= (1 << (bits - 1)):
-        return val - (1 << bits)
-    return val
-
-
-def to_unsigned(val: int, bits: int = 32) -> int:
-    mask = (1 << bits) - 1
-    return val & mask
+from bfm_soc import AxiLiteMasterBFM, wait_for_signal, to_signed, to_unsigned
 
 
 def load_dataset():
@@ -151,11 +68,10 @@ async def execute_mac_step_with_fault(dut, bfm, a_val: int, b_val: int, c_val: i
     # Launch start write concurrently
     start_task = cocotb.start_soon(bfm.write(0x0C, 0x01))
 
-    # Wait until MAC latches start (valid_d1 becomes 1)
-    while int(dut.u_secure_mac_core.valid_d1.value) == 0:
-        await RisingEdge(dut.aclk)
+    # Wait until Stage 2 latches multiplier product (valid_d2 becomes 1)
+    await wait_for_signal(dut.u_secure_mac_core.valid_d2, value=1, timeout_cycles=1000, clk=dut.aclk)
 
-    # Between Stage 1 and Stage 2: Falling edge provides 5ns setup time
+    # In Stage 2: Falling edge provides setup time before Stage 3 accumulation
     await FallingEdge(dut.aclk)
     orig_val = int(dut.u_secure_mac_core.pipe_product.value) & 0xFFFF
     dut.u_secure_mac_core.pipe_product.value = (orig_val ^ (1 << bit_to_flip)) & 0xFFFF

@@ -71,4 +71,42 @@ static const int8_t NN_SAMPLE_IMAGES[10][NN_NUM_INPUTS] = {
 
 static const int32_t NN_SAMPLE_LABELS[10] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
 
+/* --------------------------------------------------------------------------
+ * Golden Modulo-3 Tensor Signatures (Milestone 2: F20)
+ * Mathematical Guarantee: 100% single bit-flip detection across all weights
+ * and biases in residue class ring Z_3.
+ * -------------------------------------------------------------------------- */
+#define NN_W1_TOTAL_MOD3_SIG  2U
+#define NN_B1_TOTAL_MOD3_SIG  0U
+#define NN_W2_TOTAL_MOD3_SIG  2U
+#define NN_B2_TOTAL_MOD3_SIG  2U
+
+/* Per-neuron Modulo-3 signatures for Layer 1 weights (16 neurons, 64 inputs each) */
+static const uint8_t NN_W1_MOD3_SIG[NN_NUM_HIDDEN] = {
+    2, 2, 1, 2, 1, 1, 0, 1, 0, 0, 0, 1, 2, 2, 0, 2
+};
+
+/* Per-neuron Modulo-3 signatures for Layer 1 biases (16 values) */
+static const uint8_t NN_B1_MOD3_SIG[NN_NUM_HIDDEN] = {
+    2, 1, 2, 0, 0, 2, 0, 1, 1, 0, 0, 1, 2, 2, 2, 2
+};
+
+/* Per-neuron Modulo-3 signatures for Layer 2 weights (10 classes, 16 inputs each) */
+static const uint8_t NN_W2_MOD3_SIG[NN_NUM_CLASSES] = {
+    2, 0, 2, 2, 1, 1, 0, 1, 1, 1
+};
+
+/* Per-neuron Modulo-3 signatures for Layer 2 biases (10 values) */
+static const uint8_t NN_B2_MOD3_SIG[NN_NUM_CLASSES] = {
+    2, 0, 2, 2, 0, 1, 2, 2, 0, 0
+};
+
+/* --------------------------------------------------------------------------
+ * AI Model Security Return Codes & Status Flags (Milestone 2: F20 & F21)
+ * -------------------------------------------------------------------------- */
+#define ADVERSARIAL_SAMPLE_REJECTED   (-2)
+#define MODEL_WEIGHTS_TAMPERED        (-1)
+#define ERR_INPUT_CORRUPT             (-1)
+#define ERR_INPUT_ALL_ZERO            (-2)
+
 #endif /* MODEL_WEIGHTS_H */

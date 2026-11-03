@@ -9,6 +9,16 @@ import random
 import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, Timer
+import sys
+from pathlib import Path
+
+_common_dir = str(Path(__file__).resolve().parent.parent / "common")
+_tb_common_dir = str(Path(__file__).resolve().parent.parent.parent / "common")
+for _p in [_common_dir, _tb_common_dir]:
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from bfm_soc import wait_for_signal
 
 
 @cocotb.test()
@@ -45,8 +55,7 @@ async def test_dmr_mac_normal(dut):
         dut.start.value = 0
 
         # Wait for 3-stage pipeline latency
-        while not dut.valid.value:
-            await RisingEdge(dut.clk)
+        await wait_for_signal(dut.valid, value=1, timeout_cycles=1000, clk=dut.clk)
 
         out_val = int(dut.out.value.to_signed())
         fault = int(dut.fault_detected.value)
@@ -78,7 +87,7 @@ async def test_dmr_mac_fault_detection(dut):
 
     # Inject bit-flip into Core 1 intermediate pipeline register
     await RisingEdge(dut.clk)
-    dut.c1_pipe_product.value = int(dut.c1_pipe_product.value) ^ 0x0080
+    dut.core_pipe_product[0].value = int(dut.core_pipe_product[0].value) ^ 0x0080
     dut._log.info("[SEU FAULT INJECTION] Corrupted Core 1 pipe_product register")
 
     await RisingEdge(dut.clk)

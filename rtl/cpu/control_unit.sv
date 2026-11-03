@@ -29,9 +29,6 @@ module control_unit (
     localparam logic [6:0] JAL    = 7'b1101111;
     localparam logic [6:0] JALR   = 7'b1100111;
 
-    // Custom Opcode for MAC (e.g. CUSTOM-0)
-    localparam logic [6:0] MacOp  = 7'b0001011;
-
     always_comb begin
         // Defaults
         RegWrite  = 1'b0;
@@ -138,12 +135,6 @@ module control_unit (
                 ResultSrc = 2'b10; // PC + 4
                 ImmSrc    = 3'b000; // I-type
                 Jump      = 1'b1;
-            end
-
-            MacOp: begin
-                MacStart  = 1'b1;
-                RegWrite  = 1'b1;
-                ResultSrc = 2'b11; // MAC result writeback
             end
 
             default: ;

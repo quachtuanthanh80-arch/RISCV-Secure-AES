@@ -27,6 +27,16 @@ import cocotb
 from cocotb.triggers import RisingEdge, FallingEdge, Timer, ClockCycles
 from cocotb.clock import Clock
 from mac_coverage import sample_mac_operands, sample_fault_injection, print_coverage_report
+import sys
+from pathlib import Path
+
+_common_dir = str(Path(__file__).resolve().parent.parent / "common")
+_tb_common_dir = str(Path(__file__).resolve().parent.parent.parent / "common")
+for _p in [_common_dir, _tb_common_dir]:
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from bfm_soc import wait_for_signal
 
 
 def to_signed(val, bits):
@@ -88,9 +98,8 @@ async def execute_mac_with_fault(dut, a_val, b_val, c_val, fault_target=None, fa
         sample_fault_injection(fault_target, bit_idx, "single_bit", True)
 
     # 3. Advance until output is valid (valid = 1)
-    while int(dut.valid.value) == 0:
-        await RisingEdge(dut.clk)
-        await Timer(1, unit="ns")
+    await wait_for_signal(dut.valid, value=1, timeout_cycles=1000, clk=dut.clk)
+    await Timer(1, unit="ns")
 
     out_val = to_signed(int(dut.out.value), 32)
     fault = int(dut.fault_detected.value)
@@ -304,12 +313,10 @@ async def test_mac_pipelined_streaming(dut):
     # Monitor coroutine running concurrently to catch pipelined outputs
     async def monitor():
         for _ in range(len(inputs)):
-            while True:
-                await RisingEdge(dut.clk)
-                await Timer(1, unit="ns")
-                if int(dut.valid.value) == 1:
-                    break
+            await wait_for_signal(dut.valid, value=1, timeout_cycles=1000, clk=dut.clk)
+            await Timer(1, unit="ns")
             received_outputs.append(to_signed(int(dut.out.value), 32))
+            await RisingEdge(dut.clk)
 
     monitor_task = cocotb.start_soon(monitor())
 
@@ -366,8 +373,7 @@ async def test_mac_control_path_seu_injection(dut):
     dut.start.value = 0
 
     # 3. Wait until valid_d1 becomes 1
-    while int(dut.valid_d1.value) == 0:
-        await RisingEdge(dut.clk)
+    await wait_for_signal(dut.valid_d1, value=1, timeout_cycles=1000, clk=dut.clk)
 
     # Corrupt the dual-rail complementary register valid_d1_n
     # Under normal operation: valid_d1 = 1, valid_d1_n = 0

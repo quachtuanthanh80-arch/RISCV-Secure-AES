@@ -26,9 +26,11 @@
 ../../rtl/mac/approx_mac.v
 ../../rtl/mac/reso_mac.v
 ../../rtl/mac/secure_mac_sva.sv
+../../rtl/mac/ewma_tracker.sv
 ../../rtl/mac/secure_mac.v
 
 // --- 3. Top System & Wrapper Modules ---
+../../rtl/security/rst_glitch_filter.sv
 ../../rtl/top/top_module.v
 ../../rtl/top/alu_top.sv
 

@@ -10,6 +10,16 @@ Tests:
 import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge
+import sys
+from pathlib import Path
+
+_common_dir = str(Path(__file__).resolve().parent.parent / "common")
+_tb_common_dir = str(Path(__file__).resolve().parent.parent.parent / "common")
+for _p in [_common_dir, _tb_common_dir]:
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from bfm_soc import wait_for_signal
 
 
 @cocotb.test()
@@ -39,8 +49,7 @@ async def test_tmr_mac_normal(dut):
         await RisingEdge(dut.clk)
         dut.start.value = 0
 
-        while not dut.valid.value:
-            await RisingEdge(dut.clk)
+        await wait_for_signal(dut.valid, value=1, timeout_cycles=1000, clk=dut.clk)
 
         out_val = int(dut.out.value.to_signed())
         fault = int(dut.fault_detected.value)
@@ -83,8 +92,7 @@ async def test_tmr_mac_fault_masking(dut):
     dut._log.info("[SEU FAULT INJECTION] Corrupted Core 1 intermediate product")
 
     # Wait for completion
-    while not dut.valid.value:
-        await RisingEdge(dut.clk)
+    await wait_for_signal(dut.valid, value=1, timeout_cycles=1000, clk=dut.clk)
 
     out_val = int(dut.out.value.to_signed())
     fault = int(dut.fault_detected.value)

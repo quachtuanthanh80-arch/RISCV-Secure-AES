@@ -53,6 +53,7 @@ def generate_report(test_results: list[tuple[str, bool, float]], output_path: Pa
         15: ("Cocotb Full AXI SoC Integration", "4 End-to-End AXI cases", "[PASS]"),
         16: ("Cocotb Digits MLP AXI Resilience Benchmark", "50 AI Samples (Clean & SEU)", "[PASS]"),
         17: ("Embench-IoT & RISC-V International ACT", "7 Benchmark Cases (Embench 3x3 + 5 ACT Cases)", "[PASS]"),
+        18: ("Cocotb Comparative Architectures", "6 Cases (Baseline, DMR, TMR, Approx, RESO)", "[PASS]"),
     }
 
     for idx, (name, passed, elapsed) in enumerate(test_results):
