@@ -263,8 +263,17 @@ module secure_mac #(
     // Range anomaly check với hysteresis deadband chống flickering và bảo vệ chống tràn số
     wire signed [OUT_WIDTH:0] sum_upper = {active_threshold[OUT_WIDTH-1], active_threshold} + {HYSTERESIS_BAND[OUT_WIDTH-1], HYSTERESIS_BAND};
     wire signed [OUT_WIDTH-1:0] max_pos_val = {1'b0, {(OUT_WIDTH-1){1'b1}}};
-    wire signed [OUT_WIDTH-1:0] upper_thresh_hyst = (sum_upper > {1'b0, max_pos_val}) ? max_pos_val : sum_upper[OUT_WIDTH-1:0];
-    wire signed [OUT_WIDTH-1:0] lower_thresh_hyst = -upper_thresh_hyst;
+    wire signed [OUT_WIDTH-1:0] upper_thresh_d = (sum_upper > {1'b0, max_pos_val}) ? max_pos_val : sum_upper[OUT_WIDTH-1:0];
+    logic signed [OUT_WIDTH-1:0] upper_thresh_hyst, lower_thresh_hyst;
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            upper_thresh_hyst <= max_pos_val;
+            lower_thresh_hyst <= -max_pos_val;
+        end else begin
+            upper_thresh_hyst <= upper_thresh_d;
+            lower_thresh_hyst <= -upper_thresh_d;
+        end
+    end
     wire range_anomaly = (pipe_mac_result > upper_thresh_hyst) || (pipe_mac_result < lower_thresh_hyst);
 
     // Control Path Integrity: Parity check kép giữa valid và valid_n

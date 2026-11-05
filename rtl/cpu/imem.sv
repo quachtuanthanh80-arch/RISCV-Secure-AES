@@ -1,12 +1,22 @@
 `timescale 1ns/1ps
-module imem (
+module imem #(
+    parameter int MEM_WORDS = 2048,
+    parameter string HEX_FILE = ""
+)(
+    input  logic        clk,
     input  logic [31:0] a,
     output logic [31:0] rd
 );
 
-    logic [31:0] RAM[63:0];
+    (* ram_style = "block" *) logic [31:0] RAM[MEM_WORDS-1:0];
+
+    localparam int ADDR_BITS = $clog2(MEM_WORDS);
 
     initial begin
+        for (int i = 0; i < MEM_WORDS; i++) begin
+            RAM[i] = 32'h0000_0013; // NOP (ADDI x0, x0, 0)
+        end
+        // Demo program fallback (first 16 instructions)
         RAM[0]  = 32'h00A00093; // 0: ADDI x1, x0, 10 (x1 = 10)
         RAM[1]  = 32'h01400113; // 1: ADDI x2, x0, 20 (x2 = 20)
         RAM[2]  = 32'h002081B3; // 2: ADD  x3, x1, x2 (x3 = 10 + 20 = 30)
@@ -23,8 +33,19 @@ module imem (
         RAM[13] = 32'h00000013;
         RAM[14] = 32'h0082A383; // 14: LW  x7, 8(x5) (Đọc kết quả MAC vào x7: 10*20 + 30 = 230)
         RAM[15] = 32'h0000006F; // 15: JAL x0, 0 (Vòng lặp kết thúc)
+
+`ifdef IMEM_INIT_HEX
+        $readmemh(`IMEM_INIT_HEX, RAM);
+`else
+        if (HEX_FILE != "") begin
+            $readmemh(HEX_FILE, RAM);
+        end
+`endif
+        rd = RAM[0];
     end
 
-    assign rd = RAM[a[7:2]];
+    always_ff @(posedge clk) begin
+        rd <= RAM[a[ADDR_BITS+1:2]];
+    end
 
 endmodule

@@ -211,8 +211,14 @@ module riscv_cpu (
         end
     end
     
-    imem u_imem (
-        .a  (PC_IF),
+    logic [31:0] imem_addr;
+    assign imem_addr = (!rst_n) ? 32'd0 : (!stall_IF || ecc_trap_fire) ? PCNext_IF : PC_IF;
+
+    imem #(
+        .MEM_WORDS(2048)
+    ) u_imem (
+        .clk(clk),
+        .a  (imem_addr),
         .rd (Instr_IF)
     );
     

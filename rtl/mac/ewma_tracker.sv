@@ -28,18 +28,20 @@ module ewma_tracker #(
     logic [CNT_WIDTH-1:0]          sample_cnt_reg;
     logic                          warmup_done_reg;
 
-    logic signed [WIDTH-1:0] mean_curr;
-    logic signed [WIDTH-1:0] mad_curr;
-    logic signed [WIDTH-1:0] abs_mean;
-    logic signed [WIDTH-1:0] abs_diff;
-    logic signed [WIDTH-1:0] three_sigma_approx;
-    logic signed [WIDTH-1:0] raw_adaptive_thresh;
+    logic signed [WIDTH-1:0]       data_in_q;
+    logic                          valid_in_q;
+    logic signed [WIDTH-1:0]       mean_curr;
+    logic signed [WIDTH-1:0]       mad_curr;
+    logic signed [WIDTH-1:0]       abs_mean;
+    logic signed [WIDTH-1:0]       abs_diff;
+    logic signed [WIDTH-1:0]       three_sigma_approx;
+    logic signed [WIDTH-1:0]       raw_adaptive_thresh;
 
     assign mean_curr = mean_accum_reg[ACCUM_WIDTH-1:ALPHA_SHIFT];
     assign mad_curr  = mad_accum_reg[ACCUM_WIDTH-1:ALPHA_SHIFT];
 
     // Absolute difference for deviation tracking
-    assign abs_diff = (data_in >= mean_curr) ? (data_in - mean_curr) : (mean_curr - data_in);
+    assign abs_diff = (data_in_q >= mean_curr) ? (data_in_q - mean_curr) : (mean_curr - data_in_q);
 
     // Absolute mean
     assign abs_mean = (mean_curr >= 0) ? mean_curr : -mean_curr;
@@ -50,14 +52,26 @@ module ewma_tracker #(
     // Candidate threshold with overflow guard
     assign raw_adaptive_thresh = abs_mean + three_sigma_approx;
 
-    // Threshold selection: fallback during warmup, floor clamp during active tracking
-    always_comb begin
-        if (!warmup_done_reg) begin
-            threshold_out = DEFAULT_THRESHOLD;
-        end else if (raw_adaptive_thresh < MIN_THRESHOLD_FLOOR) begin
-            threshold_out = MIN_THRESHOLD_FLOOR;
+    // Threshold selection: fallback during warmup, floor clamp during active tracking (registered)
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            threshold_out <= DEFAULT_THRESHOLD;
+            data_in_q     <= '0;
+            valid_in_q    <= 1'b0;
+        end else if (context_reset) begin
+            threshold_out <= DEFAULT_THRESHOLD;
+            data_in_q     <= '0;
+            valid_in_q    <= 1'b0;
         end else begin
-            threshold_out = raw_adaptive_thresh;
+            data_in_q  <= data_in;
+            valid_in_q <= valid_in;
+            if (!warmup_done_reg) begin
+                threshold_out <= DEFAULT_THRESHOLD;
+            end else if (raw_adaptive_thresh < MIN_THRESHOLD_FLOOR) begin
+                threshold_out <= MIN_THRESHOLD_FLOOR;
+            end else begin
+                threshold_out <= raw_adaptive_thresh;
+            end
         end
     end
 
@@ -69,8 +83,8 @@ module ewma_tracker #(
     wire use_fast = (alpha_sel === 1'b0);
 
     wire signed [ACCUM_WIDTH-1:0] data_in_scaled = use_fast ?
-        ({{ALPHA_FAST_SHIFT{data_in[WIDTH-1]}}, data_in} <<< (ALPHA_SHIFT - ALPHA_FAST_SHIFT)) :
-        {{ALPHA_SHIFT{data_in[WIDTH-1]}}, data_in};
+        ({{ALPHA_FAST_SHIFT{data_in_q[WIDTH-1]}}, data_in_q} <<< (ALPHA_SHIFT - ALPHA_FAST_SHIFT)) :
+        {{ALPHA_SHIFT{data_in_q[WIDTH-1]}}, data_in_q};
 
     wire signed [ACCUM_WIDTH-1:0] abs_diff_scaled = use_fast ?
         ({{ALPHA_FAST_SHIFT{1'b0}}, abs_diff} <<< (ALPHA_SHIFT - ALPHA_FAST_SHIFT)) :
@@ -96,7 +110,7 @@ module ewma_tracker #(
             sample_cnt_reg  <= '0;
             warmup_done_reg <= 1'b0;
         end else begin
-            if (valid_in) begin
+            if (valid_in_q) begin
                 mean_accum_reg <= mean_accum_reg + data_in_scaled - mean_decay;
                 mad_accum_reg  <= mad_accum_reg + abs_diff_scaled - mad_decay;
 
