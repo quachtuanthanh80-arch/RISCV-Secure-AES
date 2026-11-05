@@ -97,6 +97,9 @@ def main():
 
         # 21. PyUVM Multi-Seed Secure MAC Verification Suite
         ("21. PyUVM Multi-Seed Secure MAC Verification Suite", py_cmd + [str(root_dir / "tb" / "uvm" / "run_uvm.py"), "--env", "mac", "--seeds", "5"]),
+
+        # 22. Xsim SystemVerilog UVM & Concurrent SVA Suite
+        ("22. Xsim SystemVerilog UVM & Concurrent SVA Suite", py_cmd + [str(root_dir / "tools" / "run_xsim_uvm.py")]),
     ]
     
     results = []
