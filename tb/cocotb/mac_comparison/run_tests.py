@@ -9,7 +9,13 @@ Builds and executes functional verification on:
 
 import sys
 from pathlib import Path
-from cocotb_tools.runner import get_runner, get_results
+
+test_dir = Path(__file__).resolve().parent
+root_dir = test_dir.parent.parent.parent
+if str(root_dir) not in sys.path:
+    sys.path.insert(0, str(root_dir))
+
+from tb.cocotb.common.runner_utils import exit_on_results, clean_results_xml, IcarusTolerant
 
 
 def run_comparative_mac_tests():
@@ -56,11 +62,14 @@ def run_comparative_mac_tests():
 
     for cfg in test_configs:
         print(f"\n>>> Running Verification for: {cfg['name']}...")
-        runner = get_runner("icarus")
+        sim_build = test_dir / "sim_build"
+        clean_results_xml(sim_build / "results.xml")
+        runner = IcarusTolerant()
         try:
             runner.build(
                 sources=cfg["sources"],
                 hdl_toplevel=cfg["toplevel"],
+                build_dir=sim_build,
                 parameters={"IN_WIDTH": 8, "OUT_WIDTH": 32},
                 build_args=["-g2012"],
                 waves=True,
@@ -69,17 +78,14 @@ def run_comparative_mac_tests():
             results_xml = runner.test(
                 hdl_toplevel=cfg["toplevel"],
                 test_module=cfg["test_module"],
+                build_dir=sim_build,
                 waves=True,
             )
-            num_tests, num_failed = get_results(results_xml)
-            if num_failed > 0:
-                print(
-                    f">>> [FAIL] {cfg['name']} had {num_failed} of {num_tests} tests fail!",
-                    file=sys.stderr,
-                )
+            num_tests, num_failed = exit_on_results(results_xml, min_tests=1)
+        except SystemExit as e:
+            if e.code != 0:
+                print(f">>> [FAIL] {cfg['name']} failed gate check!", file=sys.stderr)
                 all_passed = False
-            else:
-                print(f">>> [PASS] {cfg['name']} passed all verification tests ({num_tests}/{num_tests})!")
         except Exception as e:
             print(f">>> [FAIL] {cfg['name']} encountered failure: {e}", file=sys.stderr)
             all_passed = False

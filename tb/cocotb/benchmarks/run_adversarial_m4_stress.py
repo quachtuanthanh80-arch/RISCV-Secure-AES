@@ -4,30 +4,18 @@ Agent: challenger_m4_act_stress
 """
 import sys
 from pathlib import Path
-from cocotb_tools.runner import Icarus
-import subprocess
 
-class IcarusTolerant(Icarus):
-    def _execute(self, cmds, cwd=None):
-        for cmd in cmds:
-            proc = subprocess.run(cmd, cwd=cwd, env=self.env, capture_output=True, text=True)
-            if proc.stdout:
-                print(proc.stdout)
-            if proc.stderr:
-                print(proc.stderr, file=sys.stderr)
-            if proc.returncode != 0:
-                has_real_error = any(
-                    'error:' in line.lower() and 'sorry:' not in line.lower()
-                    for line in (proc.stderr or "").split('\n')
-                )
-                vvp_path = cwd / "sim.vvp" if cwd else None
-                if has_real_error or (vvp_path and not vvp_path.exists()):
-                    raise subprocess.CalledProcessError(proc.returncode, cmd, output=proc.stdout, stderr=proc.stderr)
+test_dir = Path(__file__).resolve().parent
+root_dir = test_dir.parent.parent.parent
+if str(root_dir) not in sys.path:
+    sys.path.insert(0, str(root_dir))
+
+from tb.cocotb.common.runner_utils import exit_on_results, clean_results_xml, IcarusTolerant
+
 
 def main():
-    test_dir = Path(__file__).resolve().parent
-    root_dir = test_dir.parent.parent.parent
     sim_build = test_dir / "sim_build_act"
+    clean_results_xml(sim_build / "results.xml")
 
     sources = [
         root_dir / "rtl" / "cpu" / "alu.sv",
@@ -64,14 +52,16 @@ def main():
         waves=False,
         always=False,
     )
-    runner.test(
+    results_xml = runner.test(
         hdl_toplevel="top_module",
         test_module="test_adversarial_m4_stress",
         test_dir=test_dir,
         build_dir=sim_build,
         waves=False,
     )
+    exit_on_results(results_xml, min_tests=1)
     print("\n[CHALLENGER] All adversarial stress tests completed successfully!")
+
 
 if __name__ == "__main__":
     main()

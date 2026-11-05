@@ -57,10 +57,23 @@ if !ERRORLEVEL! neq 0 (
 echo ========================================================
 echo [XSIM RUNNER] 3. Running headless simulation with xsim...
 echo ========================================================
-call "%XSIM%" "!TOP_MOD!_sim" -R -nolog
-if !ERRORLEVEL! neq 0 (
-    echo [ERROR] xsim simulation failed.
-    exit /b 1
+if exist "!TOP_MOD!_sim.log" del /q "!TOP_MOD!_sim.log"
+call "%XSIM%" "!TOP_MOD!_sim" -R -log "!TOP_MOD!_sim.log"
+set XSIM_RET=!ERRORLEVEL!
+if !XSIM_RET! neq 0 (
+    echo [ERROR] xsim simulation failed with return code !XSIM_RET!.
+    exit /b !XSIM_RET!
+)
+
+if exist "!TOP_MOD!_sim.log" (
+    findstr /i /c:"Error:" /c:"FAIL" /c:"$error" "!TOP_MOD!_sim.log" > nul
+    if !ERRORLEVEL! equ 0 (
+        echo ========================================================
+        echo [ERROR] Failure or assertion error detected in simulation log:
+        echo ========================================================
+        findstr /i /c:"Error:" /c:"FAIL" /c:"$error" "!TOP_MOD!_sim.log"
+        exit /b 1
+    )
 )
 
 echo ========================================================

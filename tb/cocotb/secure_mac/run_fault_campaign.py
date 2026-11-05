@@ -41,19 +41,30 @@ def run_campaign(seed=None):
     for src in sources:
         assert src.exists(), f"Source file not found: {src}"
 
-    runner = get_runner("icarus")
+    if str(root_dir) not in sys.path:
+        sys.path.insert(0, str(root_dir))
+    from tb.cocotb.common.runner_utils import exit_on_results, clean_results_xml, IcarusTolerant
+
+    sim_build = test_dir / "sim_build"
+    clean_results_xml(sim_build / "results.xml")
+    clean_results_xml(test_dir / "results.xml")
+
+    runner = IcarusTolerant()
     runner.build(
         sources=sources,
         hdl_toplevel="secure_mac",
+        build_dir=sim_build,
         build_args=["-g2012"],
         always=True,
     )
     
-    runner.test(
+    results_xml = runner.test(
         hdl_toplevel="secure_mac",
         test_module="test_fault_campaign",
         test_dir=test_dir,
+        build_dir=sim_build,
     )
+    exit_on_results(results_xml, min_tests=1)
 
     elapsed = time.time() - start_time
     print(f"\nSimulation Campaign Completed in {elapsed:.2f} seconds.")

@@ -3,10 +3,13 @@ Runner for Challenger CSR Hazard Test
 """
 import sys
 from pathlib import Path
-from run_benchmarks import IcarusTolerant
 
 test_dir = Path(__file__).resolve().parent
 root_dir = test_dir.parent.parent.parent
+if str(root_dir) not in sys.path:
+    sys.path.insert(0, str(root_dir))
+
+from tb.cocotb.common.runner_utils import exit_on_results, clean_results_xml, IcarusTolerant
 
 sources = [
     root_dir / "rtl" / "cpu" / "alu.sv",
@@ -31,6 +34,8 @@ sources = [
 ]
 
 sim_build = test_dir / "sim_build_challenger_csr"
+clean_results_xml(sim_build / "results.xml")
+
 runner = IcarusTolerant()
 runner.build(
     sources=sources,
@@ -49,3 +54,4 @@ runner.test(
     results_xml=str(results_xml),
     waves=False,
 )
+exit_on_results(results_xml, min_tests=1)

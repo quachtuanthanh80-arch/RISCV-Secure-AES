@@ -6,50 +6,16 @@ Master Runner for Independent Reputable Benchmarks:
 4. PolyBench/C GEMM (General Matrix Multiply) Scaling & EWMA Online Anomaly Tracking
 """
 import os
-import subprocess
 import sys
 from pathlib import Path
-from cocotb_tools.runner import get_runner, Icarus
 
+test_dir = Path(__file__).resolve().parent
+root_dir = test_dir.parent.parent.parent
+if str(root_dir) not in sys.path:
+    sys.path.insert(0, str(root_dir))
 
-class IcarusTolerant(Icarus):
-    """Icarus runner that tolerates SVA/unsupported warnings gracefully."""
-
-    def _execute(self, cmds, cwd=None):
-        for cmd in cmds:
-            self.log.info(
-                "Running command %s in directory %s",
-                " ".join(f"'{c}'" if " " in str(c) else str(c) for c in cmd),
-                cwd,
-            )
-            proc = subprocess.run(
-                cmd,
-                cwd=cwd,
-                env=self.env,
-                capture_output=True,
-                text=True,
-            )
-            if proc.stdout:
-                print(proc.stdout)
-            if proc.stderr:
-                print(proc.stderr, file=sys.stderr)
-
-            if proc.returncode != 0:
-                has_real_error = any(
-                    'error:' in line.lower() and 'sorry:' not in line.lower()
-                    for line in (proc.stderr or "").split('\n')
-                )
-                vvp_path = cwd / "sim.vvp" if cwd else None
-                if has_real_error or (vvp_path and not vvp_path.exists()):
-                    raise subprocess.CalledProcessError(
-                        proc.returncode, cmd,
-                        output=proc.stdout, stderr=proc.stderr
-                    )
-                else:
-                    self.log.warning(
-                        "iverilog returned exit code %d but only warnings found, continuing...",
-                        proc.returncode
-                    )
+from tb.cocotb.common.runner_utils import exit_on_results, clean_results_xml, IcarusTolerant
+from cocotb_tools.runner import get_results
 
 
 def run_riscv_act_benchmark():
@@ -83,6 +49,7 @@ def run_riscv_act_benchmark():
         assert src.exists(), f"Source file not found: {src}"
 
     sim_build = test_dir / "sim_build_act"
+    clean_results_xml(sim_build / "results.xml")
     runner = IcarusTolerant()
     runner.build(
         sources=sources,
@@ -141,6 +108,7 @@ def run_embench_matmult_benchmark():
         assert src.exists(), f"Source file not found: {src}"
 
     sim_build = test_dir / "sim_build_embench"
+    clean_results_xml(sim_build / "results.xml")
     runner = IcarusTolerant()
     runner.build(
         sources=sources,
@@ -179,6 +147,7 @@ def run_tinyml_benchmark():
         assert src.exists(), f"Source file not found: {src}"
 
     sim_build = test_dir / "sim_build_tinyml"
+    clean_results_xml(sim_build / "results.xml")
     runner = IcarusTolerant()
     runner.build(
         sources=sources,
@@ -218,6 +187,7 @@ def run_polybench_gemm_benchmark():
         assert src.exists(), f"Source file not found: {src}"
 
     sim_build = test_dir / "sim_build_polybench"
+    clean_results_xml(sim_build / "results.xml")
     runner = IcarusTolerant()
     runner.build(
         sources=sources,

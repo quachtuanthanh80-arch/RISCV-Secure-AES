@@ -32,6 +32,9 @@ def main():
     py_cmd = [sys.executable]
 
     steps = [
+        # 0. Runner Gate Integrity Check (Self-Checking Test Gate)
+        ("0. Runner Gate Integrity Verification (check_gate)", py_cmd + [str(root_dir / "tools" / "check_gate.py")]),
+
         # 1. Linter execution: Analyzes RTL files for syntax and semantic errors using PySlang
         ("1. PySlang RTL Linter & Elaboration Check", py_cmd + [str(root_dir / "tools" / "linting" / "run_full_linter.py")]),
         
