@@ -65,11 +65,13 @@ files = [
     ]
 ]
 
-mut_dir = script_dir / "mut"
+mut_dir = repo_root / "sim_build" / "redteam" / "mut"
 mut_dir.mkdir(parents=True, exist_ok=True)
 
-# Change to script_dir so generated prog.hex and mut.vvp stay in script_dir
-os.chdir(str(script_dir))
+# Change to sim_build/redteam so generated prog.hex and mut.vvp stay in sim_build/redteam
+work_dir = repo_root / "sim_build" / "redteam"
+work_dir.mkdir(parents=True, exist_ok=True)
+os.chdir(str(work_dir))
 
 total_caught = 0
 total_mutants = len(muts)

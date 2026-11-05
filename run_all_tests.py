@@ -91,6 +91,9 @@ def main():
 
         # 19. Comparative MAC Architectures Suite (Baseline, DMR, TMR, Approx, RESO)
         ("19. Comparative MAC Architectures Suite (Baseline, DMR, TMR, Approx, RESO)", py_cmd + [str(root_dir / "tb" / "cocotb" / "mac_comparison" / "run_tests.py")]),
+
+        # 20. Redteam Regression & Defect Tracker Suite (29 Cases)
+        ("20. Redteam Regression & Defect Tracker Suite (29 Cases)", py_cmd + [str(root_dir / "tb" / "redteam" / "run_redteam.py")]),
     ]
     
     results = []

@@ -21,10 +21,47 @@ def csrrw(rd,csr,rs1): return I(csr,rs1,1,rd,0x73)
 def csrrs(rd,csr,rs1): return I(csr,rs1,2,rd,0x73)
 MRET=0x30200073
 MSTATUS,MIE,MTVEC,MEPC,MCAUSE=0x300,0x304,0x305,0x341,0x342
-import subprocess,re,os
+
+import subprocess, os
+from pathlib import Path
+
+CPU_DIR = Path(__file__).resolve().parent
+ROOT_DIR = CPU_DIR.parents[2]
+SIM_BUILD = ROOT_DIR / "sim_build" / "redteam"
+SIM_BUILD.mkdir(parents=True, exist_ok=True)
+SIM_VVP = SIM_BUILD / "cpu_sim.vvp"
+
+def ensure_compiled():
+    if not SIM_VVP.exists():
+        rtl_cpu = ROOT_DIR / "rtl" / "cpu"
+        cmd = [
+            "iverilog", "-g2012", "-I", str(ROOT_DIR / "rtl" / "include"),
+            "-o", str(SIM_VVP), "-s", "tb", str(CPU_DIR / "tb.sv"),
+            str(rtl_cpu / "hazard_unit.sv"), str(rtl_cpu / "alu.sv"),
+            str(rtl_cpu / "branch_cmp.sv"), str(rtl_cpu / "control_unit.sv"),
+            str(rtl_cpu / "hazard_unit_sva.sv"), str(rtl_cpu / "imem.sv"),
+            str(rtl_cpu / "instruction_decoder.sv"), str(rtl_cpu / "pipe_if_id.sv"),
+            str(rtl_cpu / "pipe_id_ex.sv"), str(rtl_cpu / "pipe_ex_mem.sv"),
+            str(rtl_cpu / "pipe_mem_wb.sv"), str(rtl_cpu / "regfile.sv"),
+            str(rtl_cpu / "riscv_cpu.sv"),
+        ]
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if r.returncode != 0:
+            raise RuntimeError(f"Failed to compile CPU simulation: {r.stderr}")
+
 def run(prog, plus=(), name="t"):
-    words=[NOP]*64
-    for k,v in prog.items(): words[k]=v
-    open("prog.hex","w").write("\n".join("%08x"%(w&0xffffffff) for w in words)+"\n")
-    out=subprocess.run(["vvp","sim.vvp"]+["+"+p for p in plus],capture_output=True,text=True).stdout
+    ensure_compiled()
+    words = [NOP] * 64
+    for k, v in prog.items():
+        words[k] = v
+    hex_path = SIM_BUILD / "prog.hex"
+    hex_path.write_text("\n".join("%08x" % (w & 0xffffffff) for w in words) + "\n", encoding="utf-8")
+    out = subprocess.run(
+        ["vvp", str(SIM_VVP)] + ["+" + p for p in plus],
+        cwd=SIM_BUILD,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace"
+    ).stdout
     return out
