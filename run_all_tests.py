@@ -94,6 +94,9 @@ def main():
 
         # 20. Redteam Regression & Defect Tracker Suite (29 Cases)
         ("20. Redteam Regression & Defect Tracker Suite (29 Cases)", py_cmd + [str(root_dir / "tb" / "redteam" / "run_redteam.py")]),
+
+        # 21. PyUVM Multi-Seed Secure MAC Verification Suite
+        ("21. PyUVM Multi-Seed Secure MAC Verification Suite", py_cmd + [str(root_dir / "tb" / "uvm" / "run_uvm.py"), "--env", "mac", "--seeds", "5"]),
     ]
     
     results = []

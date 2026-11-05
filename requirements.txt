@@ -4,6 +4,7 @@
 
 # 1. Hardware Verification & Cocotb 2.x Co-Simulation
 cocotb>=2.0.0
+pyuvm==5.0.0
 cocotb-coverage>=0.1.2
 pytest>=7.4.0
 
