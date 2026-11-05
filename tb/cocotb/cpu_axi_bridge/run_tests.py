@@ -28,6 +28,7 @@ def test_cpu_axi_bridge_runner():
     runner = IcarusTolerant()
     runner.build(
         sources=sources,
+        includes=[root_dir / "rtl" / "include"],
         hdl_toplevel="cpu_to_axi_master",
         build_dir=sim_build,
         parameters={"C_M_AXI_ADDR_WIDTH": 32, "C_M_AXI_DATA_WIDTH": 32},

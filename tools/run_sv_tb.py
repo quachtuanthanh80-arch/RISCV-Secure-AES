@@ -35,6 +35,7 @@ def main():
     cmd_compile_mac = [
         "iverilog",
         "-g2012",
+        "-I", str(root_dir / "rtl" / "include"),
         "-o", str(vvp_mac),
         str(root_dir / "rtl" / "mac" / "secure_mac_sva.sv"),
         str(root_dir / "rtl" / "mac" / "ewma_tracker_sva.sv"),
@@ -50,6 +51,7 @@ def main():
     # 2. Run tb_top_module.sv
     vvp_top = sim_build / "tb_top_module.vvp"
     cpu_sources = [
+        root_dir / "rtl" / "security" / "rst_glitch_filter.sv",
         root_dir / "rtl" / "cpu" / "alu.sv",
         root_dir / "rtl" / "cpu" / "branch_cmp.sv",
         root_dir / "rtl" / "cpu" / "control_unit.sv",
@@ -71,7 +73,12 @@ def main():
         root_dir / "rtl" / "top" / "top_module.v",
         root_dir / "tb" / "sv_tb" / "tb_top_module.sv",
     ]
-    cmd_compile_top = ["iverilog", "-g2012", "-o", str(vvp_top)] + [str(s) for s in cpu_sources]
+    cmd_compile_top = [
+        "iverilog",
+        "-g2012",
+        "-I", str(root_dir / "rtl" / "include"),
+        "-o", str(vvp_top),
+    ] + [str(s) for s in cpu_sources]
     if not run_cmd(cmd_compile_top, root_dir, "Compiling tb_top_module.sv"):
         sys.exit(1)
     if not run_cmd(["vvp", str(vvp_top)], root_dir, "Executing tb_top_module.vvp"):

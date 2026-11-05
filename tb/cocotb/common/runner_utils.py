@@ -66,7 +66,17 @@ class IcarusTolerant(Icarus):
     """
     Icarus runner that tolerates warnings only during compilation (iverilog),
     never during simulation execution (vvp).
+    Automatically includes rtl/include in compilation includes.
     """
+
+    def build(self, *args, includes=None, **kwargs):
+        root_dir = Path(__file__).resolve().parent.parent.parent.parent  # D:/NCKH
+        inc_dir = root_dir / "rtl" / "include"
+        if includes is None:
+            includes = [inc_dir]
+        elif inc_dir not in includes and str(inc_dir) not in [str(p) for p in includes]:
+            includes = list(includes) + [inc_dir]
+        return super().build(*args, includes=includes, **kwargs)
 
     def _execute(self, cmds, cwd=None):
         for cmd in cmds:

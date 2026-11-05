@@ -28,6 +28,7 @@ def test_axi_interconnect_runner():
     runner = IcarusTolerant()
     runner.build(
         sources=sources,
+        includes=[root_dir / "rtl" / "include"],
         hdl_toplevel="axi_interconnect_1m2s",
         build_dir=sim_build,
         parameters={"C_AXI_ADDR_WIDTH": 32, "C_AXI_DATA_WIDTH": 32},

@@ -28,6 +28,7 @@ def test_hazard_unit_runner():
     runner = IcarusTolerant()
     runner.build(
         sources=sources,
+        includes=[root_dir / "rtl" / "include"],
         hdl_toplevel="hazard_unit",
         build_args=["-g2012"],
         waves=True,

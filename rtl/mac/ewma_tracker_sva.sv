@@ -1,5 +1,9 @@
 `timescale 1ns/1ps
 
+`ifndef SVA_FAIL
+`define SVA_FAIL(msg) $fatal(1, "SVA-FAIL %s", msg)
+`endif
+
 module ewma_tracker_sva #(
     parameter int WIDTH = 32,
     parameter int WARMUP_SAMPLES = 16,
@@ -18,7 +22,7 @@ module ewma_tracker_sva #(
     logic prev_warmup_done;
     logic prev_context_reset;
 
-    always @(posedge clk or negedge rst_n) begin
+    always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             prev_warmup_done   <= 1'b0;
             prev_context_reset <= 1'b0;
@@ -39,32 +43,36 @@ module ewma_tracker_sva #(
     // 1. Reset Property: Reset must clear warmup state (Synchronous check when reset is asserted)
     always @(posedge clk) begin
         if (!rst_n && !rst_n_d && $time > 0) begin
-            assert (!warmup_done)
-                else $error("[SVA FAIL] EWMA reset did not clear warmup_done!");
+            if (warmup_done) begin
+                `SVA_FAIL("[SVA FAIL] EWMA reset did not clear warmup_done!");
+            end
         end
     end
 
     // 2. Context Reset Property: A context_reset pulse must clear warmup_done on next cycle
     always @(posedge clk) begin
         if (rst_n && prev_context_reset) begin
-            assert (!warmup_done)
-                else $error("[SVA FAIL] EWMA context_reset did not clear warmup_done!");
+            if (warmup_done) begin
+                `SVA_FAIL("[SVA FAIL] EWMA context_reset did not clear warmup_done!");
+            end
         end
     end
 
     // 3. Floor Clamping Property: When warmup is completed, threshold must not be below floor
     always @(posedge clk) begin
         if (rst_n && warmup_done && !$isunknown(threshold_out)) begin
-            assert (threshold_out >= MIN_THRESHOLD_FLOOR)
-                else $error("[SVA FAIL] EWMA threshold violated MIN_THRESHOLD_FLOOR! threshold=%0d, floor=%0d", threshold_out, MIN_THRESHOLD_FLOOR);
+            if (threshold_out < MIN_THRESHOLD_FLOOR) begin
+                `SVA_FAIL("[SVA FAIL] EWMA threshold violated MIN_THRESHOLD_FLOOR!");
+            end
         end
     end
 
     // 4. Warmup Monotonicity Property: warmup_done stays high until reset or context_reset
     always @(posedge clk) begin
-        if (rst_n && !context_reset && prev_warmup_done) begin
-            assert (warmup_done)
-                else $error("[SVA FAIL] EWMA warmup_done de-asserted without reset or context_reset!");
+        if (rst_n && !context_reset && !prev_context_reset && prev_warmup_done) begin
+            if (!warmup_done) begin
+                `SVA_FAIL("[SVA FAIL] EWMA warmup_done de-asserted without reset or context_reset!");
+            end
         end
     end
 

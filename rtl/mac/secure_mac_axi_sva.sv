@@ -1,5 +1,9 @@
 `timescale 1ns/1ps
 
+`ifndef SVA_FAIL
+`define SVA_FAIL(msg) $fatal(1, "SVA-FAIL %s", msg)
+`endif
+
 module secure_mac_axi_sva #(
     parameter integer C_S_AXI_ADDR_WIDTH = 32,
     parameter integer C_S_AXI_DATA_WIDTH = 32
@@ -97,14 +101,12 @@ module secure_mac_axi_sva #(
 
     // 1. Reset Invariants: Valid signals must be deasserted during reset (AMBA A3.1.2)
     always @(posedge aclk) begin
-        if (aresetn === 1'b0) begin
-            if (s_axi_bvalid !== 1'bx) begin
-                assert (s_axi_bvalid === 1'b0)
-                    else $error("[SVA-AXI FAIL] bvalid high while aresetn is LOW!");
+        if (!aresetn) begin
+            if (s_axi_bvalid === 1'b1) begin
+                `SVA_FAIL("[SVA-AXI FAIL] bvalid high while aresetn is LOW!");
             end
-            if (s_axi_rvalid !== 1'bx) begin
-                assert (s_axi_rvalid === 1'b0)
-                    else $error("[SVA-AXI FAIL] rvalid high while aresetn is LOW!");
+            if (s_axi_rvalid === 1'b1) begin
+                `SVA_FAIL("[SVA-AXI FAIL] rvalid high while aresetn is LOW!");
             end
         end
     end
@@ -113,12 +115,15 @@ module secure_mac_axi_sva #(
     always @(posedge aclk) begin
         if (aresetn && prev_aresetn) begin
             if (prev_awvalid && !prev_awready) begin
-                assert (s_axi_awvalid)
-                    else $error("[SVA-AXI FAIL] AWVALID dropped before AWREADY handshake!");
-                assert (s_axi_awaddr == prev_awaddr)
-                    else $error("[SVA-AXI FAIL] AWADDR mutated while AWVALID was stalled!");
-                assert (s_axi_awprot == prev_awprot)
-                    else $error("[SVA-AXI FAIL] AWPROT mutated while AWVALID was stalled!");
+                if (!s_axi_awvalid) begin
+                    `SVA_FAIL("[SVA-AXI FAIL] AWVALID dropped before AWREADY handshake!");
+                end
+                if (s_axi_awaddr != prev_awaddr) begin
+                    `SVA_FAIL("[SVA-AXI FAIL] AWADDR mutated while AWVALID was stalled!");
+                end
+                if (s_axi_awprot != prev_awprot) begin
+                    `SVA_FAIL("[SVA-AXI FAIL] AWPROT mutated while AWVALID was stalled!");
+                end
             end
         end
     end
@@ -127,12 +132,15 @@ module secure_mac_axi_sva #(
     always @(posedge aclk) begin
         if (aresetn && prev_aresetn) begin
             if (prev_wvalid && !prev_wready) begin
-                assert (s_axi_wvalid)
-                    else $error("[SVA-AXI FAIL] WVALID dropped before WREADY handshake!");
-                assert (s_axi_wdata == prev_wdata)
-                    else $error("[SVA-AXI FAIL] WDATA mutated while WVALID was stalled!");
-                assert (s_axi_wstrb == prev_wstrb)
-                    else $error("[SVA-AXI FAIL] WSTRB mutated while WVALID was stalled!");
+                if (!s_axi_wvalid) begin
+                    `SVA_FAIL("[SVA-AXI FAIL] WVALID dropped before WREADY handshake!");
+                end
+                if (s_axi_wdata != prev_wdata) begin
+                    `SVA_FAIL("[SVA-AXI FAIL] WDATA mutated while WVALID was stalled!");
+                end
+                if (s_axi_wstrb != prev_wstrb) begin
+                    `SVA_FAIL("[SVA-AXI FAIL] WSTRB mutated while WVALID was stalled!");
+                end
             end
         end
     end
@@ -141,10 +149,12 @@ module secure_mac_axi_sva #(
     always @(posedge aclk) begin
         if (aresetn && prev_aresetn) begin
             if (prev_bvalid && !prev_bready) begin
-                assert (s_axi_bvalid)
-                    else $error("[SVA-AXI FAIL] BVALID dropped before BREADY handshake!");
-                assert (s_axi_bresp == prev_bresp)
-                    else $error("[SVA-AXI FAIL] BRESP mutated while BVALID was stalled!");
+                if (!s_axi_bvalid) begin
+                    `SVA_FAIL("[SVA-AXI FAIL] BVALID dropped before BREADY handshake!");
+                end
+                if (s_axi_bresp != prev_bresp) begin
+                    `SVA_FAIL("[SVA-AXI FAIL] BRESP mutated while BVALID was stalled!");
+                end
             end
         end
     end
@@ -153,12 +163,15 @@ module secure_mac_axi_sva #(
     always @(posedge aclk) begin
         if (aresetn && prev_aresetn) begin
             if (prev_arvalid && !prev_arready) begin
-                assert (s_axi_arvalid)
-                    else $error("[SVA-AXI FAIL] ARVALID dropped before ARREADY handshake!");
-                assert (s_axi_araddr == prev_araddr)
-                    else $error("[SVA-AXI FAIL] ARADDR mutated while ARVALID was stalled!");
-                assert (s_axi_arprot == prev_arprot)
-                    else $error("[SVA-AXI FAIL] ARPROT mutated while ARVALID was stalled!");
+                if (!s_axi_arvalid) begin
+                    `SVA_FAIL("[SVA-AXI FAIL] ARVALID dropped before ARREADY handshake!");
+                end
+                if (s_axi_araddr != prev_araddr) begin
+                    `SVA_FAIL("[SVA-AXI FAIL] ARADDR mutated while ARVALID was stalled!");
+                end
+                if (s_axi_arprot != prev_arprot) begin
+                    `SVA_FAIL("[SVA-AXI FAIL] ARPROT mutated while ARVALID was stalled!");
+                end
             end
         end
     end
@@ -167,12 +180,15 @@ module secure_mac_axi_sva #(
     always @(posedge aclk) begin
         if (aresetn && prev_aresetn) begin
             if (prev_rvalid && !prev_rready) begin
-                assert (s_axi_rvalid)
-                    else $error("[SVA-AXI FAIL] RVALID dropped before RREADY handshake!");
-                assert (s_axi_rdata == prev_rdata)
-                    else $error("[SVA-AXI FAIL] RDATA mutated while RVALID was stalled!");
-                assert (s_axi_rresp == prev_rresp)
-                    else $error("[SVA-AXI FAIL] RRESP mutated while RVALID was stalled!");
+                if (!s_axi_rvalid) begin
+                    `SVA_FAIL("[SVA-AXI FAIL] RVALID dropped before RREADY handshake!");
+                end
+                if (s_axi_rdata != prev_rdata) begin
+                    `SVA_FAIL("[SVA-AXI FAIL] RDATA mutated while RVALID was stalled!");
+                end
+                if (s_axi_rresp != prev_rresp) begin
+                    `SVA_FAIL("[SVA-AXI FAIL] RRESP mutated while RVALID was stalled!");
+                end
             end
         end
     end
@@ -181,12 +197,14 @@ module secure_mac_axi_sva #(
     always @(posedge aclk) begin
         if (aresetn) begin
             if (s_axi_bvalid) begin
-                assert (s_axi_bresp == 2'b00 || s_axi_bresp == 2'b10)
-                    else $error("[SVA-AXI FAIL] Invalid bresp code: %b (must be OKAY=00 or SLVERR=10)", s_axi_bresp);
+                if (s_axi_bresp != 2'b00 && s_axi_bresp != 2'b10) begin
+                    `SVA_FAIL("[SVA-AXI FAIL] Invalid bresp code (must be OKAY=00 or SLVERR=10)!");
+                end
             end
             if (s_axi_rvalid) begin
-                assert (s_axi_rresp == 2'b00 || s_axi_rresp == 2'b10)
-                    else $error("[SVA-AXI FAIL] Invalid rresp code: %b (must be OKAY=00 or SLVERR=10)", s_axi_rresp);
+                if (s_axi_rresp != 2'b00 && s_axi_rresp != 2'b10) begin
+                    `SVA_FAIL("[SVA-AXI FAIL] Invalid rresp code (must be OKAY=00 or SLVERR=10)!");
+                end
             end
         end
     end
