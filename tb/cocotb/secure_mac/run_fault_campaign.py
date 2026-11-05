@@ -136,7 +136,7 @@ def run_campaign(seed=None):
     print("-" * 88)
 
     print("5. Timing Side-Channel Analysis:")
-    fixed_lat = timing.get("deterministic_latency_cycles", 2)
+    fixed_lat = timing.get("deterministic_latency_cycles", 3)
     jitter = timing.get("timing_jitter_cycles", 0)
     print(f"   Deterministic Latency:          {fixed_lat} Clock Cycles (Strict Constant-Time Execution)")
     print(f"   Timing Jitter:                  {jitter} ns (Zero Timing Side-Channel Leakage)")

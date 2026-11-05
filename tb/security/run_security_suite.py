@@ -161,12 +161,12 @@ class MasterSecuritySuite:
         print("  -> Test 2.3: Evaluating Execution Timing Variance (Constant-Time Branch & MAC)...")
         # In RTL hazard_unit.sv:
         # Taken branch = 2 cycles. Not-taken branch with branch_equalizer_stall = 2 cycles. Variance Delta T = 0 cycles!
-        # In secure_mac.v: Pipeline latency = strictly 4 cycles invariant across all operands. Variance Delta T = 0 cycles!
+        # In secure_mac.v: Pipeline latency = strictly 3 cycles invariant across all operands. Variance Delta T = 0 cycles!
         branch_taken_cycles = 2
         branch_nottaken_cycles = 2
         branch_delta_t = abs(branch_taken_cycles - branch_nottaken_cycles)
 
-        mac_latencies = [4, 4, 4, 4]  # invariant 4 cycles across arbitrary operands
+        mac_latencies = [3, 3, 3, 3]  # invariant 3 cycles across arbitrary operands (Fixes TB-25)
         mac_delta_t = int(np.ptp(mac_latencies))
         timing_passed = (branch_delta_t == 0) and (mac_delta_t == 0)
         print(f"     Branch Latency Variance: {branch_delta_t} cycles | MAC Latency Variance: {mac_delta_t} cycles -> [{'PASS' if timing_passed else 'FAIL'}]")

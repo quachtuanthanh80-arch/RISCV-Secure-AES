@@ -14,10 +14,8 @@ import sys
 from pathlib import Path
 
 _common_dir = str(Path(__file__).resolve().parent.parent / "common")
-_tb_common_dir = str(Path(__file__).resolve().parent.parent.parent / "common")
-for _p in [_common_dir, _tb_common_dir]:
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+if _common_dir not in sys.path:
+    sys.path.insert(0, _common_dir)
 
 from bfm_soc import wait_for_signal
 

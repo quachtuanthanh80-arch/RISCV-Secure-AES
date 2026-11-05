@@ -42,7 +42,7 @@ TEST_SUITES = [
     ("Tier 1: Feature 7 (AI Inference)", "test_t1_ai_inference", root_dir / "tb" / "e2e" / "tier1_features"),
     ("Tier 1: Feature 8 (MBU Recovery)", "test_t1_mbu_recovery", root_dir / "tb" / "e2e" / "tier1_features"),
     ("Tier 1: Feature 9 (Benchmarks)", "test_t1_benchmarks", root_dir / "tb" / "e2e" / "tier1_features"),
-    ("Tier 1: Feature 10 (FPGA Metrics)", "test_t1_fpga_metrics", root_dir / "tb" / "e2e" / "tier1_features"),
+    # Feature 10 (FPGA Metrics) removed under TB-04 (5 tautology tests deleted, to be replaced with real Vivado PPA tests in T63)
 
     # Tier 2: Boundary & Corner Cases (50 Tests)
     ("Tier 2: Operand Extremes (20 Cases)", "test_t2_operand_extremes", root_dir / "tb" / "e2e" / "tier2_boundaries"),
@@ -82,15 +82,29 @@ def parse_cocotb_results_xml(xml_path: Path, suite_module: str) -> List[TestCase
             name = tc.attrib.get("name", "unknown")
             classname = tc.attrib.get("classname", suite_module)
             real_time = float(tc.attrib.get("time", 0.0))
-            sim_time = float(tc.attrib.get("sim_time_ns", 0.0))
+            sim_time_val = tc.attrib.get("sim_time_ns")
+            if sim_time_val is None:
+                prop = tc.find(".//property[@name='sim_time_duration']")
+                if prop is None:
+                    prop = tc.find(".//property[@name='sim_time_ns']")
+                if prop is not None:
+                    sim_time_val = prop.attrib.get("value", 0.0)
+                else:
+                    sim_time_val = 0.0
+            sim_time = float(sim_time_val)
+
             failure = tc.find("failure")
             error = tc.find("error")
+            skipped = tc.find("skipped")
             if failure is not None:
                 status = "FAIL"
                 failure_msg = failure.attrib.get("message", "Test failed")
             elif error is not None:
                 status = "ERROR"
                 failure_msg = error.attrib.get("message", "Simulation error")
+            elif skipped is not None:
+                status = "SKIP"
+                failure_msg = skipped.attrib.get("message", "Test skipped")
             else:
                 status = "PASS"
                 failure_msg = ""
@@ -214,11 +228,17 @@ def main():
             xml_result_path = sim_build / "results.xml"
         suite_cases = parse_cocotb_results_xml(xml_result_path, module_name)
 
-        pass_count = sum(1 for c in suite_cases if c.status == "PASS")
-        fail_count = sum(1 for c in suite_cases if c.status != "PASS")
-        all_case_results.extend(suite_cases)
+        if len(suite_cases) == 0:
+            pass_count = 0
+            fail_count = 1
+            suite_passed = False
+            status_str = "FAILED (NO RESULTS FOUND)"
+        else:
+            pass_count = sum(1 for c in suite_cases if c.status == "PASS")
+            fail_count = sum(1 for c in suite_cases if c.status != "PASS")
+            status_str = "PASSED" if (suite_passed and fail_count == 0) else "FAILED"
 
-        status_str = "PASSED" if (suite_passed and fail_count == 0) else "FAILED"
+        all_case_results.extend(suite_cases)
         print(f">>> [{status_str}] {suite_desc}: {pass_count} passed, {fail_count} failed in {suite_duration:.2f}s")
         suite_summaries.append((suite_desc, module_name, pass_count, fail_count, suite_duration))
 
@@ -250,23 +270,32 @@ def main():
 
     # Breakdown by Tiers
     tier1_pass = sum(p for desc, _, p, _, _ in suite_summaries if desc.startswith("Tier 1"))
+    tier1_total = sum(p + f for desc, _, p, f, _ in suite_summaries if desc.startswith("Tier 1"))
+
     tier2_pass = sum(p for desc, _, p, _, _ in suite_summaries if desc.startswith("Tier 2"))
+    tier2_total = sum(p + f for desc, _, p, f, _ in suite_summaries if desc.startswith("Tier 2"))
+
     tier3_pass = sum(p for desc, _, p, _, _ in suite_summaries if desc.startswith("Tier 3"))
+    tier3_total = sum(p + f for desc, _, p, f, _ in suite_summaries if desc.startswith("Tier 3"))
+
     tier4_pass = sum(p for desc, _, p, _, _ in suite_summaries if desc.startswith("Tier 4"))
+    tier4_total = sum(p + f for desc, _, p, f, _ in suite_summaries if desc.startswith("Tier 4"))
 
     print("\n--- TIER BREAKDOWN ---")
-    print(f"• Tier 1 (Feature Coverage):            {tier1_pass} / 50 PASSED ({tier1_pass/50*100:.1f}%)")
-    print(f"• Tier 2 (Boundary & Corner Cases):     {tier2_pass} / 50 PASSED ({tier2_pass/50*100:.1f}%)")
-    print(f"• Tier 3 (Cross-Feature Pairwise):      {tier3_pass} / 15 PASSED ({tier3_pass/15*100:.1f}%)")
-    print(f"• Tier 4 (Real-World Workloads):        {tier4_pass} / 8  PASSED ({tier4_pass/8*100:.1f}%)")
-    print(f"• TOTAL COMPREHENSIVE TESTS:            {total_pass} / {total_pass + total_fail} PASSED ({total_pass/(total_pass + total_fail)*100:.1f}%)")
+    print(f"• Tier 1 (Feature Coverage):            {tier1_pass} / {tier1_total} PASSED ({tier1_pass/max(1, tier1_total)*100:.1f}%)")
+    print(f"• Tier 2 (Boundary & Corner Cases):     {tier2_pass} / {tier2_total} PASSED ({tier2_pass/max(1, tier2_total)*100:.1f}%)")
+    print(f"• Tier 3 (Cross-Feature Pairwise):      {tier3_pass} / {tier3_total} PASSED ({tier3_pass/max(1, tier3_total)*100:.1f}%)")
+    print(f"• Tier 4 (Real-World Workloads):        {tier4_pass} / {tier4_total} PASSED ({tier4_pass/max(1, tier4_total)*100:.1f}%)")
+    print(f"• TOTAL COMPREHENSIVE TESTS:            {total_pass} / {total_pass + total_fail} PASSED ({total_pass/max(1, total_pass + total_fail)*100:.1f}%)")
 
-    if total_fail == 0 and total_pass >= 120:
+    all_suites_ok = all(f == 0 and p > 0 for _, _, p, f, _ in suite_summaries)
+    if total_fail == 0 and total_pass > 0 and all_suites_ok:
         print("\n>>> [OVERALL STATUS: 100% PASSED] ALL E2E REQUIREMENTS FULLY VERIFIED! <<<\n")
         sys.exit(0)
     else:
-        print(f"\n>>> [OVERALL STATUS: FAILED] {total_fail} test cases failed! <<<\n")
+        print(f"\n>>> [OVERALL STATUS: FAILED] {total_fail} test failures detected! <<<\n")
         sys.exit(1)
+
 
 
 if __name__ == "__main__":

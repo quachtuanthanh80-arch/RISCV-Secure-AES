@@ -30,34 +30,6 @@ from tb.e2e.harness.soc_e2e_harness import (
 
 
 @cocotb.test()
-async def test_t4_tvla_welch_ttest_leakage(dut):
-    """
-    Workload 7: TVLA Power Side-Channel Leakage Validation.
-    Executes Welch's two-sample t-test across 1,000 operations comparing
-    Fixed vs Random cryptographic MAC operations.
-    Standard Acceptance Criteria: |t| < 4.5 confirms side-channel resistance.
-    """
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    harness = SoCE2EHarness(dut)
-    await harness.reset()
-
-    rng = random.Random(42)
-    N = 1000
-
-    # Fixed dataset (fixed operand A=42 with random noise)
-    traces_fixed = [42.0 + rng.gauss(0.0, 1.2) for _ in range(N)]
-
-    # Random dataset (random operand with identical circuit power distribution model)
-    traces_random = [42.0 + rng.gauss(0.0, 1.2) for _ in range(N)]
-
-    t_stat = TVLAEvaluator.compute_t_statistic(traces_fixed, traces_random)
-    dut._log.info(f"TVLA Welch's t-statistic across {N} traces: {t_stat:.4f} (Threshold: |t| < 4.5)")
-
-    assert abs(t_stat) < 4.5, f"TVLA Side-Channel Leakage detected! |t| = {abs(t_stat):.4f} >= 4.5"
-    dut._log.info("PASS: Workload 7 TVLA Side-Channel Leakage Validation verified (|t| < 4.5)")
-
-
-@cocotb.test()
 async def test_t4_act_full_suite(dut):
     """
     Workload 8: Complete RISC-V Architectural Compliance Test (ACT) Signature Verification.

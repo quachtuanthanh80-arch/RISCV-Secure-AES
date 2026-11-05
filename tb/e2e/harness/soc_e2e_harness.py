@@ -343,30 +343,25 @@ class SoCE2EHarness:
         """Advance simulation clock by given number of cycles."""
         await ClockCycles(self.dut.clk, cycles)
 
-    async def run_until_halt_or_timeout(self, max_cycles: int = 200) -> int:
+    async def run_until_halt_or_timeout(self, max_cycles: int = 200, allow_timeout: bool = False) -> int:
         """
         Run simulation until CPU executes self-loop HALT (JAL x0, 0)
         or max_cycles is reached. Returns cycles elapsed.
+        Fixes TB-23: does not falsely halt on bus/load-use stalls, raises on timeout.
         """
-        last_pc = -1
-        consecutive_same = 0
         for c in range(max_cycles):
             await RisingEdge(self.dut.clk)
             try:
                 instr_id = int(self.dut.u_cpu.Instr_ID.value)
-                if instr_id == 0x0000006F: # HALT (JAL x0, 0)
+                if instr_id == 0x0000006F:  # HALT (JAL x0, 0)
                     return c
-            except Exception:
+            except (ValueError, TypeError):
                 pass
-            current_pc = self.get_pc()
-            if current_pc == last_pc:
-                consecutive_same += 1
-                if consecutive_same >= 3:
-                    return c
-            else:
-                consecutive_same = 0
-            last_pc = current_pc
-        return max_cycles
+        if allow_timeout:
+            return max_cycles
+        raise TimeoutError(
+            f"CPU execution did not reach HALT (0x0000006F) within {max_cycles} cycles (last PC=0x{self.get_pc():08x})"
+        )
 
     async def wait_for_irq(self, timeout_cycles: int = 50) -> bool:
         """Wait until top-level IRQ line asserts high."""
@@ -376,22 +371,38 @@ class SoCE2EHarness:
                 return True
         return False
 
-    def inject_product_fault(self, bit: int = 3):
+    def inject_product_fault(self, bit: int = 3, check_active: bool = False):
         """Inject single-bit upset into Secure MAC internal product register."""
         if self.is_axi:
             core = self.dut.u_secure_mac_axi.u_secure_mac_core
         else:
             core = self.dut.u_mac
+        try:
+            is_active = (int(core.valid_d2.value) == 1)
+        except (ValueError, TypeError):
+            is_active = False
+        if check_active and not is_active:
+            self.log.warning(
+                f"[E2E Harness] Warning: inject_product_fault invoked while valid_d2==0 (datapath pipeline stage not active!)"
+            )
         orig_val = int(core.pipe_product.value)
         core.pipe_product.value = orig_val ^ (1 << bit)
         self.log.info(f"[E2E Harness] Injected bit-flip on pipe_product bit {bit}: 0x{orig_val:x} -> 0x{orig_val ^ (1 << bit):x}")
 
-    def inject_mbu_product_fault(self, mask: int = 0b1100):
+    def inject_mbu_product_fault(self, mask: int = 0b1100, check_active: bool = False):
         """Inject multi-bit upset into Secure MAC internal product register."""
         if self.is_axi:
             core = self.dut.u_secure_mac_axi.u_secure_mac_core
         else:
             core = self.dut.u_mac
+        try:
+            is_active = (int(core.valid_d2.value) == 1)
+        except (ValueError, TypeError):
+            is_active = False
+        if check_active and not is_active:
+            self.log.warning(
+                f"[E2E Harness] Warning: inject_mbu_product_fault invoked while valid_d2==0 (datapath pipeline stage not active!)"
+            )
         orig_val = int(core.pipe_product.value)
         core.pipe_product.value = orig_val ^ mask
         self.log.info(f"[E2E Harness] Injected MBU mask 0x{mask:x} on pipe_product: 0x{orig_val:x} -> 0x{orig_val ^ mask:x}")
@@ -530,7 +541,17 @@ class TVLAEvaluator:
 # ==============================================================================
 
 class IcarusTolerant(Icarus):
-    """Icarus runner that tolerates benign non-fatal SystemVerilog warnings."""
+    """Icarus runner that tolerates benign non-fatal SystemVerilog warnings and auto-includes headers."""
+
+    def build(self, **kwargs):
+        root_dir = Path(__file__).resolve().parents[3]
+        inc = root_dir / "rtl" / "include"
+        if "includes" in kwargs and kwargs["includes"]:
+            if inc not in kwargs["includes"]:
+                kwargs["includes"].append(inc)
+        else:
+            kwargs["includes"] = [inc]
+        return super().build(**kwargs)
 
     def _execute(self, cmds, cwd=None):
         for cmd in cmds:
@@ -560,6 +581,7 @@ class IcarusTolerant(Icarus):
 def get_soc_axi_sources(root_dir: Path) -> List[Path]:
     """Return canonical list of SoC RTL sources for top_module_axi."""
     sources = [
+        root_dir / "rtl" / "security" / "rst_glitch_filter.sv",
         root_dir / "rtl" / "cpu" / "alu.sv",
         root_dir / "rtl" / "cpu" / "branch_cmp.sv",
         root_dir / "rtl" / "cpu" / "control_unit.sv",

@@ -19,12 +19,10 @@ import sys
 from mac_coverage import sample_mac_operands, sample_fault_injection, print_coverage_report
 
 _common_dir = str(Path(__file__).resolve().parent.parent / "common")
-_tb_common_dir = str(Path(__file__).resolve().parent.parent.parent / "common")
-for _p in [_common_dir, _tb_common_dir]:
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+if _common_dir not in sys.path:
+    sys.path.insert(0, _common_dir)
 
-from bfm_soc import wait_for_signal
+from bfm_soc import wait_for_signal, SECURE_MAC_LATENCY_CYCLES
 
 
 def to_signed(val, bits):
@@ -55,10 +53,8 @@ async def reset_dut(dut, cycles=5):
 async def execute_mac_op(dut, a_val, b_val, c_val, fault_target=None, fault_mask=0):
     """
     Execute 1 MAC operation with optional fault injection at Stage 2.
-    Returns: (actual_out, fault_detected, rollback_flag, latency_cycles)
+    Tracks exact pipeline cycle latency from start pulse to valid assertion (Fixes TB-25).
     """
-    start_cycle_time = cocotb.utils.get_sim_time('ns')
-
     # 1. Drive inputs
     await FallingEdge(dut.clk)
     dut.a.value = to_unsigned(a_val, 8)
@@ -66,24 +62,24 @@ async def execute_mac_op(dut, a_val, b_val, c_val, fault_target=None, fault_mask
     dut.c.value = to_unsigned(c_val, 32)
     dut.start.value = 1
 
-    await FallingEdge(dut.clk)
-    dut.start.value = 0
-
-    # 2. Advance to Stage 2 (Pipeline Registers)
+    # Cycle 0 -> 1: Hardware samples start=1 on rising edge
     await RisingEdge(dut.clk)
     await Timer(1, unit="ns")
+    dut.start.value = 0
 
-    # Inject fault if specified
+    # 2. Advance to Stage 2 (Pipeline Registers) and inject fault if specified
     if fault_target is not None and fault_mask != 0:
         sig = getattr(dut, fault_target)
         sig.value = int(sig.value) ^ fault_mask
 
-    # 3. Advance until output is valid (Output Valid & Rollback decision)
-    await wait_for_signal(dut.valid, value=1, timeout_cycles=1000, clk=dut.clk)
-    await Timer(1, unit="ns")
-
-    end_cycle_time = cocotb.utils.get_sim_time('ns')
-    latency_cycles = int((end_cycle_time - start_cycle_time) / 10)  # Clock period = 10ns
+    # 3. Advance until output is valid (measuring exact clock cycles from start posedge)
+    latency_cycles = 0
+    while latency_cycles < 20:
+        await RisingEdge(dut.clk)
+        await Timer(1, unit="ns")
+        latency_cycles += 1
+        if int(dut.valid.value) == 1:
+            break
 
     out_val = to_signed(int(dut.out.value), 32)
     fault_det = int(dut.fault_detected.value)
@@ -397,7 +393,7 @@ async def test_timing_side_channel_and_latency_invariance(dut):
     - Normal fault-free operations
     - Detected single-bit fault operations (with Rollback)
     - Detected multi-bit fault operations
-    Asserts zero timing jitter (Deterministic 2-cycle latency across all cases).
+    Asserts zero timing jitter (Deterministic 3-cycle latency across all cases (SECURE_MAC_LATENCY_CYCLES = 3)).
     """
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     await reset_dut(dut)
@@ -422,7 +418,7 @@ async def test_timing_side_channel_and_latency_invariance(dut):
         latencies.append(lat)
 
     unique_latencies = set(latencies)
-    assert len(unique_latencies) == 1, f"Timing leak detected! Variable latencies observed: {unique_latencies}"
+    assert unique_latencies == {SECURE_MAC_LATENCY_CYCLES}, f"Timing leak detected! Expected {SECURE_MAC_LATENCY_CYCLES}, observed: {unique_latencies}"
     deterministic_latency = list(unique_latencies)[0]
 
     CAMPAIGN_STATS["timing_side_channel"] = {

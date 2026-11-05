@@ -13,6 +13,12 @@ module tb_top_module();
         forever #5 clk = ~clk;
     end
 
+    // Watchdog timer (Fixes TB-20)
+    initial begin
+        #100000;
+        $fatal(1, "[WATCHDOG] Simulation timeout in tb_top_module!");
+    end
+
     // 3. Khởi tạo khối SoC Top Module (DUT)
     top_module dut (
         .clk(clk),
@@ -50,6 +56,19 @@ module tb_top_module();
             $fatal(1, "Operand registers x1/x2 corrupted!");
         end
 
+        // Additional architectural checks (Fixes TB-20: irq, x0, PC)
+        if (dut.u_cpu.u_regfile.registers[0] !== 32'd0) begin
+            $fatal(1, "[FAIL] Register x0 is non-zero (invariant violation)!");
+        end
+
+        if (dut.irq !== 1'b0) begin
+            $fatal(1, "[FAIL] IRQ asserted unexpectedly during clean run!");
+        end
+
+        if (dut.u_cpu.PC_ID === 32'dx) begin
+            $fatal(1, "[FAIL] PC is unknown (X)!");
+        end
+
         $display("=================================================");
         $display("  ALL SOC SELF-CHECKS PASSED SUCCESSFULLY (100%%)!");
         $display("=================================================");
@@ -58,7 +77,7 @@ module tb_top_module();
 
     // 5. Ghi nhận dữ liệu ra waveform (VCD / Vivado Waveform)
     initial begin
-        $dumpfile("tb_top_module.vcd");
+        $dumpfile("sim_build/tb_top_module.vcd");
         $dumpvars(0, tb_top_module);
     end
 

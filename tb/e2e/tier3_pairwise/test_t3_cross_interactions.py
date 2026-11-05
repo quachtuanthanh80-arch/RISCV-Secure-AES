@@ -214,21 +214,6 @@ async def test_t3_concurrent_dmem_and_mac_access(dut):
 
 
 @cocotb.test()
-async def test_t3_adversarial_input_during_burst_fault(dut):
-    """TC 3.6: Adversarial boundary input sample during burst fault injection."""
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    harness = SoCE2EHarness(dut)
-    await harness.reset()
-
-    # Extreme operands + active fault
-    golden = MacGoldenModel(out_width=16)
-    expected_out, fault, rollback = golden.compute(127, -128, 0, fault_injected=True)
-    assert fault and rollback, "CED must catch fault even on extreme operands"
-    assert expected_out == 0, "Rollback to shadow (0) expected"
-    dut._log.info("PASS: TC 3.6 Adversarial Input During Burst Fault verified")
-
-
-@cocotb.test()
 async def test_t3_pipeline_flush_with_bus_wait(dut):
     """TC 3.7: Pipeline branch flush simultaneously with AXI bus wait states."""
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
@@ -412,19 +397,6 @@ async def test_t3_consecutive_axi_writes_under_irq(dut):
     assert harness.read_dmem_word(1) == 2
     assert harness.read_dmem_word(2) == 3
     dut._log.info("PASS: TC 3.12 Consecutive AXI Writes Under IRQ verified")
-
-
-@cocotb.test()
-async def test_t3_negative_mac_underflow_with_irq(dut):
-    """TC 3.13: Negative MAC product under signed underflow with pending IRQ."""
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    harness = SoCE2EHarness(dut)
-    await harness.reset()
-
-    golden = MacGoldenModel(out_width=16)
-    expected_out, fault, rollback = golden.compute(-128, 127, -1000, fault_injected=True)
-    assert fault and rollback, "Fault flagged correctly"
-    dut._log.info("PASS: TC 3.13 Negative MAC Underflow with IRQ verified")
 
 
 @cocotb.test()

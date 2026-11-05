@@ -69,9 +69,13 @@ async def test_t1_sc_mac_constant_cycle_latency(dut):
         harness.load_program(program)
         await harness.reset(cycles=2)
 
-        # Wait until start pulses
-        while int(core.valid_d1.value) == 0:
+        # Wait until start pulses with bounded timeout (fixes TB-23)
+        timeout = 100
+        while int(core.valid_d1.value) == 0 and timeout > 0:
             await RisingEdge(dut.clk)
+            timeout -= 1
+        if timeout == 0:
+            raise TimeoutError("Timed out waiting for core.valid_d1 pulse!")
 
         # Measure elapsed cycles until valid asserts
         cycles = 0
@@ -128,90 +132,3 @@ async def test_t1_sc_cpu_branch_latency_evaluation(dut):
     assert abs(cycles_not_taken - cycles_taken) <= 4, "Branch cycle variance must be bounded!"
     dut._log.info("PASS: TC 6.2 CPU Branch Latency Evaluation verified cleanly")
 
-
-@cocotb.test()
-async def test_t1_sc_operand_hamming_weight_proxy(dut):
-    """
-    TC 6.3: Power Proxy / Hamming Weight Transition Monitoring.
-    Derivation:
-      In CMOS hardware, dynamic switching power is proportional to Hamming distance:
-      P_dyn ~ HW(val_{t} ^ val_{t-1}).
-      Verify hamming distance transitions on input operands stay bounded.
-    """
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    harness = SoCE2EHarness(dut)
-    await harness.reset()
-
-    def hamming_weight(n: int) -> int:
-        return bin(n & 0xFFFFFFFF).count("1")
-
-    # Sequence of transitions
-    transitions = [
-        (0x00000000, 0x00000001), # HW = 1
-        (0x00000000, 0xFFFFFFFF), # HW = 32 (max transition)
-        (0x55555555, 0xAAAAAAAA), # HW = 32 (checkerboard)
-        (0x12345678, 0x12345679), # HW = 1
-    ]
-
-    for val_a, val_b in transitions:
-        dist = hamming_weight(val_a ^ val_b)
-        assert 0 <= dist <= 32, f"Invalid Hamming distance: {dist}"
-
-    dut._log.info("PASS: TC 6.3 Hamming Weight Power Proxy Model verified cleanly")
-
-
-@cocotb.test()
-async def test_t1_sc_masking_randomness_uniformity(dut):
-    """
-    TC 6.4: Operand Boolean Masking Identity Verification.
-    Derivation:
-      First-order Boolean masking splits secret operand S with random mask M:
-        S_masked = S ^ M
-      The MAC recovers the arithmetic value securely:
-        S = S_masked ^ M
-      Verify this identity across 100 random values.
-    """
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    harness = SoCE2EHarness(dut)
-    await harness.reset()
-
-    rng = random.Random(42)
-    for _ in range(100):
-        secret = rng.randint(-128, 127) & 0xFF
-        mask = rng.randint(0, 255)
-        masked = secret ^ mask
-        unmasked = masked ^ mask
-        assert unmasked == secret, f"Masking identity failed! {secret} != {unmasked}"
-
-    dut._log.info("PASS: TC 6.4 Boolean Operand Masking Identity verified cleanly")
-
-
-@cocotb.test()
-async def test_t1_sc_tvla_t_statistic_confidence(dut):
-    """
-    TC 6.5: TVLA Welch's t-test Statistical Confidence Oracle.
-    Derivation:
-      Welch's t-test evaluates power leakage between Fixed and Random datasets:
-        |t| < 4.5 indicates no statistically significant power leakage (PASS).
-      Verify TVLAEvaluator against known synthetic non-leaking and leaking sets.
-    """
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    harness = SoCE2EHarness(dut)
-    await harness.reset()
-
-    rng = random.Random(1337)
-    # Synthetic non-leaking dataset (identical distributions)
-    group_fixed = [rng.gauss(100.0, 5.0) for _ in range(500)]
-    group_random = [rng.gauss(100.0, 5.0) for _ in range(500)]
-    t_clean = TVLAEvaluator.compute_t_statistic(group_fixed, group_random)
-
-    dut._log.info(f"TVLA t-statistic for non-leaking distribution: {t_clean:.4f}")
-    assert abs(t_clean) < 4.5, f"Non-leaking set exceeded TVLA threshold |t| < 4.5! Got {t_clean}"
-
-    # Synthetic leaking dataset (shifted mean)
-    group_leaking = [rng.gauss(105.0, 5.0) for _ in range(500)]
-    t_leak = TVLAEvaluator.compute_t_statistic(group_fixed, group_leaking)
-    dut._log.info(f"TVLA t-statistic for leaking distribution: {t_leak:.4f}")
-    assert abs(t_leak) >= 4.5, f"Leaking set failed to trigger TVLA threshold! Got {t_leak}"
-
-    dut._log.info("PASS: TC 6.5 TVLA Statistical Confidence Oracle verified cleanly")

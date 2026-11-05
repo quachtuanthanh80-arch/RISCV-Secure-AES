@@ -28,6 +28,12 @@ module tb_secure_mac();
         forever #5 clk = ~clk;
     end
 
+    // Watchdog timer to prevent infinite hang (Fixes TB-20)
+    initial begin
+        #100000;
+        $fatal(1, "[WATCHDOG] Simulation timeout in tb_secure_mac!");
+    end
+
     // ==========================================
     // 2. Khởi tạo khối Design Under Test (DUT)
     // ==========================================
@@ -51,12 +57,12 @@ module tb_secure_mac();
     // 3. Thiết lập xuất file VCD cho GTKWave và File txt
     // ==========================================
     initial begin
-        $dumpfile("tb_secure_mac.vcd"); 
+        $dumpfile("sim_build/tb_secure_mac.vcd"); 
         $dumpvars(0, tb_secure_mac);    
         
-        // Mở file txt để ghi đè log mô phỏng (Vivado sẽ lưu ở thư mục sim)
+        // Mở file txt để ghi đè log mô phỏng (Vivado sẽ lưu ở thư mục sim_build)
         // Dùng toán tử OR bitwise (| 1) để ghi ra cả màn hình Console (fd 1) lẫn file txt
-        fd = $fopen("sim_output_vivado.txt") | 1;
+        fd = $fopen("sim_build/sim_output_vivado.txt") | 1;
     end
 
     // ==========================================
@@ -115,9 +121,12 @@ module tb_secure_mac();
         
         drive_inputs(8'd20, 8'd3, 32'd200); // Kỳ vọng: 260
         
-        // --- BẮT ĐẦU CHÍCH LỖI ---
+        // --- BẮT ĐẦU CHÍCH LỖI THOÁNG QUA (SEU BIT-FLIP) ---
+        @(posedge clk);
         force dut.mac_result[0] = ~dut.mac_result[0];
         $fdisplay(fd, "  -> [!] DANG TIEM LOI: Dao bit thu 0 cua bo nhan/cong (mac_result)");
+        @(posedge clk);
+        release dut.mac_result;
 
         @(posedge valid);
         #1;
@@ -135,7 +144,6 @@ module tb_secure_mac();
             error_count = error_count + 1;
         end
         
-        release dut.mac_result;
         @(negedge clk);
         
         $fdisplay(fd, "\n==================================================================");

@@ -72,40 +72,6 @@ async def test_t4_tinyml_mlp_digits_clean(dut):
 
 
 @cocotb.test()
-async def test_t4_tinyml_mlp_digits_tampered(dut):
-    """
-    Workload 5: Optical Digits MLP Inference under Adversarial Weight Tampering.
-    Evaluates detection of targeted bit-flip weight tampering before inference
-    using Modulo-3 Layer Tensor Signatures.
-    """
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    harness = SoCE2EHarness(dut)
-    await harness.reset()
-
-    dataset = load_mnist_data()
-    w1 = dataset["weights_w1"]
-
-    # Compute clean tensor signature for Layer 1
-    total_weights_sum = sum(sum(row) for row in w1)
-    clean_signature = (total_weights_sum % 3 + 3) % 3
-
-    # Adversary injects bit-flip on weight w1[5][12]
-    tampered_w1 = [row.copy() for row in w1]
-    tampered_w1[5][12] ^= (1 << 3) # Flip bit 3 (delta = +8 or -8, not multiple of 3)
-
-    tampered_sum = sum(sum(row) for row in tampered_w1)
-    tampered_signature = (tampered_sum % 3 + 3) % 3
-
-    dut._log.info(f"Layer 1 Clean Signature: {clean_signature}, Tampered Signature: {tampered_signature}")
-    assert tampered_signature != clean_signature, "Weight tampering must produce signature mismatch!"
-
-    # System detects tampering and asserts security violation flag
-    tampering_detected = (tampered_signature != clean_signature)
-    assert tampering_detected, "Adversarial weight tampering was NOT suppressed!"
-    dut._log.info("PASS: Workload 5 Optical Digits MLP Weight Tampering Rejection verified")
-
-
-@cocotb.test()
 async def test_t4_tinyml_mlp_active_seu_recovery(dut):
     """
     Workload 6: Continuous AI Anomaly Detection & SEU Rollback Recovery.
