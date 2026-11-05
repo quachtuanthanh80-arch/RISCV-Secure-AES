@@ -100,6 +100,12 @@ def main():
 
         # 22. Xsim SystemVerilog UVM & Concurrent SVA Suite
         ("22. Xsim SystemVerilog UVM & Concurrent SVA Suite", py_cmd + [str(root_dir / "tools" / "run_xsim_uvm.py")]),
+
+        # 23. Corner Case Verification Matrix Audit
+        ("23. Corner Case Verification Matrix Audit", py_cmd + [str(root_dir / "tools" / "check_corner_matrix.py")]),
+
+        # 24. RTL Hardware Mutation Testing Campaign (22 Mutants)
+        ("24. RTL Hardware Mutation Testing Campaign (22 Mutants)", py_cmd + [str(root_dir / "tools" / "mutate_rtl.py")]),
     ]
     
     results = []
