@@ -18,6 +18,7 @@ def main():
     clean_results_xml(sim_build / "results.xml")
 
     sources = [
+        root_dir / "rtl" / "security" / "rst_glitch_filter.sv",
         root_dir / "rtl" / "cpu" / "alu.sv",
         root_dir / "rtl" / "cpu" / "branch_cmp.sv",
         root_dir / "rtl" / "cpu" / "control_unit.sv",

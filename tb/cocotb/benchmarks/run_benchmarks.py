@@ -24,6 +24,7 @@ def run_riscv_act_benchmark():
     root_dir = test_dir.parent.parent.parent
 
     sources = [
+        root_dir / "rtl" / "security" / "rst_glitch_filter.sv",
         root_dir / "rtl" / "cpu" / "alu.sv",
         root_dir / "rtl" / "cpu" / "branch_cmp.sv",
         root_dir / "rtl" / "cpu" / "control_unit.sv",
@@ -76,6 +77,7 @@ def run_embench_matmult_benchmark():
     root_dir = test_dir.parent.parent.parent
 
     sources = [
+        root_dir / "rtl" / "security" / "rst_glitch_filter.sv",
         root_dir / "rtl" / "cpu" / "alu.sv",
         root_dir / "rtl" / "cpu" / "branch_cmp.sv",
         root_dir / "rtl" / "cpu" / "control_unit.sv",

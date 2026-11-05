@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 module hazard_unit (
-    input  logic       clk = 1'b0,
-    input  logic       rst_n = 1'b1,
+    input  logic       clk,
+    input  logic       rst_n,
 
     input  logic [4:0] rs1_addr_EX,
     input  logic [4:0] rs2_addr_EX,
@@ -12,16 +12,16 @@ module hazard_unit (
     
     input  logic       MemRead_EX,
     input  logic [4:0] rd_addr_EX,
-    input  logic       RegWrite_EX = 1'b0,
+    input  logic       RegWrite_EX,
     input  logic [4:0] rs1_addr_ID,
     input  logic [4:0] rs2_addr_ID,
-    input  logic       Branch_ID = 1'b0,
+    input  logic       Branch_ID,
     input  logic       branch_taken_ID,
     input  logic       jump_ID,
-    input  logic       is_jalr_ID = 1'b0,
+    input  logic       is_jalr_ID,
 
-    input  logic       mem_valid = 1'b0,
-    input  logic       mem_ready = 1'b1,
+    input  logic       mem_valid,
+    input  logic       mem_ready,
     
     output logic [1:0] forwardA_EX,
     output logic [1:0] forwardB_EX,

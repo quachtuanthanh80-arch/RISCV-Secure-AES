@@ -4,11 +4,11 @@ module regfile (
     input  logic        rst_n,
     
     input  logic [4:0]  rs1_addr,
-    input  logic        rs1_en = 1'b1,
+    input  logic        rs1_en,
     output logic [31:0] rs1_data,
     
     input  logic [4:0]  rs2_addr,
-    input  logic        rs2_en = 1'b1,
+    input  logic        rs2_en,
     output logic [31:0] rs2_data,
     
     input  logic        reg_write,

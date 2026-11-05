@@ -1,175 +1,160 @@
 r"""
-SystemVerilog Linter & Syntax Checker using pyslang.
-Scans all Verilog and SystemVerilog files in D:\NCKH.
-Reports:
-- Syntax Errors
-- Semantic / Elaboration Diagnostics
-- Declaration & Typing Rules (undeclared nets, signedness mismatches, width mismatches)
+SystemVerilog Linter & Elaboration Checker using PySlang.
+Validates all RTL modules and testbenches against language syntax and semantic rules.
+Scans exclusively project files via rtl/filelists/ (never third-party repos).
+Checks both Simulation and Synthesis (+define+SYNTHESIS) modes.
+Exits 1 if any syntax or semantic error is found, 0 if clean.
 """
 
+import sys
 import os
-import pyslang
-import json
-
 from pathlib import Path
-
-SyntaxTree = getattr(pyslang, "SyntaxTree", None)
-if SyntaxTree is None and hasattr(pyslang, "syntax"):
-    SyntaxTree = pyslang.syntax.SyntaxTree
-
-Compilation = getattr(pyslang, "Compilation", None)
-if Compilation is None and hasattr(pyslang, "ast"):
-    Compilation = pyslang.ast.Compilation
-
+import pyslang
 
 workspace = Path(__file__).resolve().parent.parent.parent
 
-# Find all .v and .sv files in rtl/ and tb/
-all_files = []
-for root, dirs, files in os.walk(workspace):
-    if any(ignore in root for ignore in ['.vscode', '.git', '.Xil', 'sim_build', '__pycache__', 'synth', 'docs', 'paper', 'tailieuthamkhao']):
-        continue
-    for f in files:
-        if f.endswith('.v') or f.endswith('.sv'):
-            all_files.append(os.path.join(root, f))
 
-all_files = sorted(all_files)
-print(f"Total files to check: {len(all_files)}\n")
+def read_filelist(fpath):
+    lines = []
+    if not fpath.exists():
+        print(f"[ERROR] Filelist not found: {fpath}", file=sys.stderr)
+        return []
+    for line in fpath.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("//") and not line.startswith("#"):
+            lines.append(workspace / line)
+    return lines
 
-# 1. Check each file individually (Isolated Syntax & Preprocessing check)
-print("=" * 80)
-print("PHASE 1: FILE-BY-FILE SYNTAX & LOCAL PARSE CHECK")
-print("=" * 80)
 
-individual_results = {}
-for f in all_files:
-    rel_path = os.path.relpath(f, workspace)
-    try:
-        tree = SyntaxTree.fromFile(f)
-        diags = tree.diagnostics
-        diag_list = []
-        if diags:
-            for d in diags:
-                diag_list.append(str(d))
-        individual_results[rel_path] = diag_list
-        status = "PASSED (Clean)" if not diag_list else f"ISSUES FOUND ({len(diag_list)})"
-        print(f"[{status:20s}] {rel_path}")
-        for d in diag_list:
-            print(f"    -> {d}")
-    except Exception as e:
-        individual_results[rel_path] = [f"CRITICAL EXCEPTION: {e}"]
-        print(f"[ERROR               ] {rel_path}: {e}")
+def run_linter():
+    errors = 0
+    warnings = 0
 
-# 2. Comprehensive Multi-File Elaboration Check for each System/Top
-print("\n" + "=" * 80)
-print("PHASE 2: FULL COMPILATION & ELABORATION CHECK")
-print("=" * 80)
+    sim_f = workspace / "rtl" / "filelists" / "sim.f"
+    synth_f = workspace / "rtl" / "filelists" / "synth.f"
 
-# Project 1: System Integration Top (top_module + riscv_cpu + secure_mac + all submodules)
-sys_files = [
-    str(workspace / "rtl" / "top" / "top_module.v"),
-    str(workspace / "rtl" / "mac" / "secure_mac_sva.sv"),
-    str(workspace / "rtl" / "mac" / "ewma_tracker_sva.sv"),
-    str(workspace / "rtl" / "mac" / "ewma_tracker.sv"),
-    str(workspace / "rtl" / "mac" / "secure_mac.v"),
-    str(workspace / "rtl" / "cpu" / "riscv_cpu.sv"),
-    str(workspace / "rtl" / "cpu" / "imem.sv"),
-    str(workspace / "rtl" / "cpu" / "dmem.sv"),
-    str(workspace / "rtl" / "cpu" / "pipe_if_id.sv"),
-    str(workspace / "rtl" / "cpu" / "instruction_decoder.sv"),
-    str(workspace / "rtl" / "cpu" / "control_unit.sv"),
-    str(workspace / "rtl" / "cpu" / "regfile.sv"),
-    str(workspace / "rtl" / "cpu" / "branch_cmp.sv"),
-    str(workspace / "rtl" / "cpu" / "pipe_id_ex.sv"),
-    str(workspace / "rtl" / "cpu" / "alu.sv"),
-    str(workspace / "rtl" / "cpu" / "pipe_ex_mem.sv"),
-    str(workspace / "rtl" / "cpu" / "pipe_mem_wb.sv"),
-    str(workspace / "rtl" / "cpu" / "hazard_unit.sv"),
-    str(workspace / "rtl" / "cpu" / "hazard_unit_sva.sv"),
-]
+    sim_files = read_filelist(sim_f)
+    synth_files = read_filelist(synth_f)
 
-comp_sys = Compilation()
-for fn in sys_files:
-    if os.path.exists(fn):
-        comp_sys.addSyntaxTree(SyntaxTree.fromFile(fn))
+    # Check missing files
+    for f in sim_files:
+        if not f.exists():
+            print(f"[ERROR] Missing file in sim.f: {f}", file=sys.stderr)
+            errors += 1
 
-diags_sys = comp_sys.getAllDiagnostics()
-report_sys = pyslang.DiagnosticEngine.reportAll(comp_sys.sourceManager, diags_sys)
+    for f in synth_files:
+        if not f.exists():
+            print(f"[ERROR] Missing file in synth.f: {f}", file=sys.stderr)
+            errors += 1
 
-print("--- System Integration (top_module) Elaboration Diagnostics ---")
-if report_sys and report_sys.strip():
-    print(report_sys)
-else:
-    print("  CLEAN: 0 errors, 0 warnings across all 14 interconnected modules!")
+    # Also include standalone sv testbenches
+    sv_tb_dir = workspace / "tb" / "sv_tb"
+    sv_tb_files = sorted(list(sv_tb_dir.glob("*.sv"))) if sv_tb_dir.exists() else []
 
-# Project 2: Testbench tb_secure_mac.sv
-print("\n--- Testbench: tb/sv_tb/tb_secure_mac.sv ---")
-comp_tb = Compilation()
-comp_tb.addSyntaxTree(SyntaxTree.fromFile(str(workspace / "rtl" / "mac" / "secure_mac_sva.sv")))
-comp_tb.addSyntaxTree(SyntaxTree.fromFile(str(workspace / "rtl" / "mac" / "ewma_tracker_sva.sv")))
-comp_tb.addSyntaxTree(SyntaxTree.fromFile(str(workspace / "rtl" / "mac" / "ewma_tracker.sv")))
-comp_tb.addSyntaxTree(SyntaxTree.fromFile(str(workspace / "rtl" / "mac" / "secure_mac.v")))
-comp_tb.addSyntaxTree(SyntaxTree.fromFile(str(workspace / "tb" / "sv_tb" / "tb_secure_mac.sv")))
-diags_tb = comp_tb.getAllDiagnostics()
-report_tb = pyslang.DiagnosticEngine.reportAll(comp_tb.sourceManager, diags_tb)
-if report_tb and report_tb.strip():
-    print(report_tb)
-else:
-    print("  CLEAN: 0 errors, 0 warnings in tb_secure_mac.sv!")
+    all_project_files = sorted(list(set(sim_files + synth_files + sv_tb_files)))
+    print(f"Total project files to check: {len(all_project_files)}\n")
 
-# Project 3: alu_top wrapper
-print("\n--- Module: rtl/top/alu_top.sv ---")
-comp_alu = Compilation()
-comp_alu.addSyntaxTree(SyntaxTree.fromFile(str(workspace / "rtl" / "top" / "alu_top.sv")))
-comp_alu.addSyntaxTree(SyntaxTree.fromFile(str(workspace / "rtl" / "cpu" / "alu.sv")))
-comp_alu.addSyntaxTree(SyntaxTree.fromFile(str(workspace / "rtl" / "cpu" / "control_unit.sv")))
-diags_alu = comp_alu.getAllDiagnostics()
-report_alu = pyslang.DiagnosticEngine.reportAll(comp_alu.sourceManager, diags_alu)
-if report_alu and report_alu.strip():
-    print(report_alu)
-else:
-    print("  CLEAN: 0 errors, 0 warnings in alu_top.sv!")
+    # Phase 1: Isolated Syntax & Local Parse Check
+    print("=" * 80)
+    print("PHASE 1: FILE-BY-FILE SYNTAX & LOCAL PARSE CHECK")
+    print("=" * 80)
 
-# Project 4: AXI-Lite System Integration (top_module_axi)
-print("\n--- Project 4: AXI-Lite System Integration (top_module_axi.v) ---")
-axi_sys_files = [
-    str(workspace / "rtl" / "top" / "top_module_axi.v"),
-    str(workspace / "rtl" / "bus" / "cpu_to_axi_master_sva.sv"),
-    str(workspace / "rtl" / "bus" / "cpu_to_axi_master.v"),
-    str(workspace / "rtl" / "bus" / "axi_interconnect_sva.sv"),
-    str(workspace / "rtl" / "bus" / "axi_interconnect_1m2s.v"),
-    str(workspace / "rtl" / "cpu" / "dmem_axi.v"),
-    str(workspace / "rtl" / "mac" / "secure_mac_axi_sva.sv"),
-    str(workspace / "rtl" / "mac" / "secure_mac_axi.v"),
-    str(workspace / "rtl" / "mac" / "secure_mac_sva.sv"),
-    str(workspace / "rtl" / "mac" / "ewma_tracker_sva.sv"),
-    str(workspace / "rtl" / "mac" / "ewma_tracker.sv"),
-    str(workspace / "rtl" / "mac" / "secure_mac.v"),
-    str(workspace / "rtl" / "cpu" / "riscv_cpu.sv"),
-    str(workspace / "rtl" / "cpu" / "imem.sv"),
-    str(workspace / "rtl" / "cpu" / "dmem.sv"),
-    str(workspace / "rtl" / "cpu" / "pipe_if_id.sv"),
-    str(workspace / "rtl" / "cpu" / "instruction_decoder.sv"),
-    str(workspace / "rtl" / "cpu" / "control_unit.sv"),
-    str(workspace / "rtl" / "cpu" / "regfile.sv"),
-    str(workspace / "rtl" / "cpu" / "branch_cmp.sv"),
-    str(workspace / "rtl" / "cpu" / "pipe_id_ex.sv"),
-    str(workspace / "rtl" / "cpu" / "alu.sv"),
-    str(workspace / "rtl" / "cpu" / "pipe_ex_mem.sv"),
-    str(workspace / "rtl" / "cpu" / "pipe_mem_wb.sv"),
-    str(workspace / "rtl" / "cpu" / "hazard_unit.sv"),
-    str(workspace / "rtl" / "cpu" / "hazard_unit_sva.sv"),
-]
+    for f in all_project_files:
+        rel_path = f.relative_to(workspace)
+        try:
+            tree = pyslang.SyntaxTree.fromFile(str(f))
+            diags = [d for d in tree.diagnostics if d.isError()]
+            warn_diags = [d for d in tree.diagnostics if not d.isError()]
+            warnings += len(warn_diags)
+            if diags:
+                errors += len(diags)
+                print(f"[ISSUES FOUND ({len(diags)})] {rel_path}")
+                for d in diags:
+                    print(f"    -> {d}")
+            else:
+                print(f"[PASSED (Clean)      ] {rel_path}")
+        except Exception as e:
+            print(f"[CRITICAL ERROR      ] {rel_path}: {e}")
+            errors += 1
 
-comp_axi = Compilation()
-for fn in axi_sys_files:
-    if os.path.exists(fn):
-        comp_axi.addSyntaxTree(SyntaxTree.fromFile(fn))
+    # Phase 2: Full Compilation & Elaboration Check
+    print("\n" + "=" * 80)
+    print("PHASE 2: FULL COMPILATION & ELABORATION CHECK")
+    print("=" * 80)
 
-diags_axi = comp_axi.getAllDiagnostics()
-report_axi = pyslang.DiagnosticEngine.reportAll(comp_axi.sourceManager, diags_axi)
-if report_axi and report_axi.strip():
-    print(report_axi)
-else:
-    print("  CLEAN: 0 errors, 0 warnings across all 19 interconnected AXI modules!")
+    def elaborate_target(name, file_list, defines=None):
+        nonlocal errors, warnings
+        print(f"\n--- Checking Target: {name} ---")
+        comp = pyslang.Compilation()
+        bag = pyslang.Bag()
+        if defines:
+            po = pyslang.PreprocessorOptions()
+            po.predefines = defines
+            bag.preprocessorOptions = po
 
+        sm = pyslang.SourceManager()
+        for fn in file_list:
+            if not fn.exists():
+                print(f"[ERROR] File does not exist: {fn}", file=sys.stderr)
+                errors += 1
+                continue
+            comp.addSyntaxTree(pyslang.SyntaxTree.fromFile(str(fn), sm, bag))
+
+        diags = comp.getAllDiagnostics()
+        err_diags = [d for d in diags if d.isError()]
+        warn_diags = [d for d in diags if not d.isError()]
+        warnings += len(warn_diags)
+
+        rep = pyslang.DiagnosticEngine.reportAll(comp.sourceManager, diags)
+        if err_diags:
+            errors += len(err_diags)
+            print(f"[FAIL] {name}: {len(err_diags)} error(s), {len(warn_diags)} warning(s)!")
+            if rep and rep.strip():
+                print(rep)
+        else:
+            print(f"[PASS] {name}: 0 errors ({len(warn_diags)} warnings) across {len(file_list)} files.")
+
+    # 1. top_module_axi in Simulation Mode (with SVA)
+    elaborate_target("1. top_module_axi (Simulation Mode)", sim_files, defines=None)
+
+    # 2. top_module_axi in Synthesis Mode (+define+SYNTHESIS)
+    elaborate_target("2. top_module_axi (Synthesis Mode)", synth_files, defines=["SYNTHESIS"])
+
+    # 3. top_module in Simulation Mode
+    top_sim = [f for f in sim_files if "axi" not in f.name and "dmem_axi" not in f.name]
+    elaborate_target("3. top_module (Simulation Mode)", top_sim, defines=None)
+
+    # 4. top_module in Synthesis Mode
+    top_synth = [f for f in synth_files if "axi" not in f.name and "dmem_axi" not in f.name]
+    elaborate_target("4. top_module (Synthesis Mode)", top_synth, defines=["SYNTHESIS"])
+
+    # 5. alu_top standalone
+    elaborate_target("5. alu_top Standalone", [
+        workspace / "rtl" / "top" / "alu_top.sv",
+        workspace / "rtl" / "cpu" / "alu.sv",
+        workspace / "rtl" / "cpu" / "control_unit.sv",
+    ])
+
+    # 6. tb_secure_mac testbench
+    elaborate_target("6. tb_secure_mac Testbench", [
+        workspace / "rtl" / "security" / "rst_glitch_filter.sv",
+        workspace / "rtl" / "mac" / "secure_mac_sva.sv",
+        workspace / "rtl" / "mac" / "ewma_tracker_sva.sv",
+        workspace / "rtl" / "mac" / "ewma_tracker.sv",
+        workspace / "rtl" / "mac" / "secure_mac.v",
+        workspace / "tb" / "sv_tb" / "tb_secure_mac.sv",
+    ])
+
+    print("\n" + "=" * 80)
+    print(f"LINTER SUMMARY: {errors} Errors, {warnings} Warnings")
+    print("=" * 80)
+    if errors > 0:
+        print(f"[FAIL] PySlang RTL Linter failed with {errors} error(s)!")
+        sys.exit(1)
+    else:
+        print("[SUCCESS] All RTL files and targets elaborated cleanly (0 errors)!\n")
+        sys.exit(0)
+
+
+if __name__ == "__main__":
+    run_linter()

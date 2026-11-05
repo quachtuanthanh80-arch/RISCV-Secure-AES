@@ -12,6 +12,7 @@ if str(root_dir) not in sys.path:
 from tb.cocotb.common.runner_utils import exit_on_results, clean_results_xml, IcarusTolerant
 
 sources = [
+    root_dir / "rtl" / "security" / "rst_glitch_filter.sv",
     root_dir / "rtl" / "cpu" / "alu.sv",
     root_dir / "rtl" / "cpu" / "branch_cmp.sv",
     root_dir / "rtl" / "cpu" / "control_unit.sv",

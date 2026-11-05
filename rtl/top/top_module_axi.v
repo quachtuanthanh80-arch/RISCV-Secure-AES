@@ -1,44 +1,5 @@
 `timescale 1ns/1ps
 
-`ifndef RST_GLITCH_FILTER_SV
-`define RST_GLITCH_FILTER_SV
-
-module rst_glitch_filter #(
-    parameter int FILTER_CYCLES = 3
-)(
-    input  wire clk,
-    input  wire rst_n_in,
-    input  wire test_mode,
-    output wire rst_n_out,
-    output wire glitch_detected
-);
-    (* ASYNC_REG = "TRUE" *) reg sync_1 = 1'b0;
-    (* ASYNC_REG = "TRUE" *) reg sync_2 = 1'b0;
-
-    reg [FILTER_CYCLES-1:0] sample_pipe = {FILTER_CYCLES{1'b0}};
-    reg rst_filtered = 1'b0;
-
-    always @(posedge clk) begin
-        sync_1      <= rst_n_in;
-        sync_2      <= sync_1;
-        sample_pipe <= {sample_pipe[FILTER_CYCLES-2:0], sync_2};
-    end
-
-    always @(posedge clk) begin
-        if (sync_1 == 1'b0) begin
-            rst_filtered <= 1'b0;
-        end else if (sample_pipe == {FILTER_CYCLES{1'b1}}) begin
-            rst_filtered <= 1'b1;
-        end
-    end
-
-    assign glitch_detected = (rst_filtered && !rst_n_in);
-    assign rst_n_out = test_mode ? rst_n_in : rst_filtered;
-
-endmodule
-
-`endif
-
 module top_module_axi (
     input  wire        clk,
     input  wire        rst_n,
