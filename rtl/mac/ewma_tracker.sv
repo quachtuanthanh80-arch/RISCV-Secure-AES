@@ -110,10 +110,7 @@ module ewma_tracker #(
             sample_cnt_reg  <= '0;
             warmup_done_reg <= 1'b0;
         end else begin
-            if (valid_in_q) begin
-                mean_accum_reg <= mean_accum_reg + data_in_scaled - mean_decay;
-                mad_accum_reg  <= mad_accum_reg + abs_diff_scaled - mad_decay;
-
+            if (valid_in) begin
                 if (!warmup_done_reg) begin
                     if (sample_cnt_reg >= (CNT_WIDTH'(WARMUP_SAMPLES - 1))) begin
                         warmup_done_reg <= 1'b1;
@@ -121,6 +118,11 @@ module ewma_tracker #(
                         sample_cnt_reg  <= sample_cnt_reg + 1'b1;
                     end
                 end
+            end
+
+            if (valid_in_q) begin
+                mean_accum_reg <= mean_accum_reg + data_in_scaled - mean_decay;
+                mad_accum_reg  <= mad_accum_reg + abs_diff_scaled - mad_decay;
             end
         end
     end

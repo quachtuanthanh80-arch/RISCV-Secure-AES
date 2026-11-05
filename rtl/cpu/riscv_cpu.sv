@@ -345,8 +345,8 @@ module riscv_cpu (
     wire [3:0]  pipe_id_ex_ALUOp_in     = stall_EX ? ALUOp_EX     : ALUOp_ID_eff;
 
     wire [31:0] pipe_id_ex_pc_in        = stall_EX ? PC_EX        : PC_ID;
-    wire [31:0] pipe_id_ex_rs1_data_in  = stall_EX ? rs1_data_EX  : rs1_data_ID;
-    wire [31:0] pipe_id_ex_rs2_data_in  = stall_EX ? rs2_data_EX  : rs2_data_ID;
+    wire [31:0] pipe_id_ex_rs1_data_in  = stall_EX ? forward_valA : rs1_data_ID;
+    wire [31:0] pipe_id_ex_rs2_data_in  = stall_EX ? forward_valB : rs2_data_ID;
     wire [31:0] pipe_id_ex_imm_in       = stall_EX ? Imm_EX       : Imm_ID_eff;
     wire [4:0]  pipe_id_ex_rs1_addr_in  = stall_EX ? rs1_addr_EX  : rs1_addr_ID;
     wire [4:0]  pipe_id_ex_rs2_addr_in  = stall_EX ? rs2_addr_EX  : rs2_addr_ID;
@@ -394,22 +394,46 @@ module riscv_cpu (
         .rd_addr_out   (rd_addr_EX)
     );
     
+    // Result_MEM selection for forwarding from MEM stage (CPU-23)
+    logic [31:0] Result_MEM;
+    always_comb begin
+        case (ResultSrc_MEM)
+            2'b00: Result_MEM = ALUResult_MEM;
+            2'b10: Result_MEM = PCPlus4_MEM;
+            default: Result_MEM = ALUResult_MEM;
+        endcase
+    end
+
     // TẦNG 3: THỰC THI LỆNH (EX)
     always_comb begin
         case (forwardA_EX)
             2'b00: forward_valA = rs1_data_EX;
             2'b01: forward_valA = Result_WB;
-            2'b10: forward_valA = ALUResult_MEM;
+            2'b10: forward_valA = Result_MEM;
             default: forward_valA = rs1_data_EX;
         endcase
         
         case (forwardB_EX)
             2'b00: forward_valB = rs2_data_EX;
             2'b01: forward_valB = Result_WB;
-            2'b10: forward_valB = ALUResult_MEM;
+            2'b10: forward_valB = Result_MEM;
             default: forward_valB = rs2_data_EX;
         endcase
     end
+
+`ifndef SYNTHESIS
+    // CPU-23 SVA: forwardX == 10 requires valid forwarding source in MEM stage
+    always @(posedge clk) begin
+        if (rst_n !== 1'b0) begin
+            if (forwardA_EX == 2'b10 && ResultSrc_MEM != 2'b00 && ResultSrc_MEM != 2'b10) begin
+                $fatal(1, "[SVA FAIL] CPU-23: forwardA_EX is 2'b10 but ResultSrc_MEM is invalid for forwarding!");
+            end
+            if (forwardB_EX == 2'b10 && ResultSrc_MEM != 2'b00 && ResultSrc_MEM != 2'b10) begin
+                $fatal(1, "[SVA FAIL] CPU-23: forwardB_EX is 2'b10 but ResultSrc_MEM is invalid for forwarding!");
+            end
+        end
+    end
+`endif
     
     always_comb begin
         case (ALUSrcA_EX)

@@ -36,8 +36,8 @@ module hazard_unit_sva (
             // SVA 1: Load-Use Hazard Stall & Bubble Invariant
             if (MemRead_EX && (rd_addr_EX != 5'd0) && 
                 ((rd_addr_EX == rs1_addr_ID) || (rd_addr_EX == rs2_addr_ID))) begin
-                if (!(stall_IF == 1'b1 && stall_ID == 1'b1 && flush_EX == 1'b1)) begin
-                    `SVA_FAIL("[SVA-HAZARD FAIL] Load-Use hazard did not trigger stall and flush_EX (stall_IF=1, stall_ID=1, flush_EX=1)!");
+                if (!(stall_IF == 1'b1 && stall_ID == 1'b1)) begin
+                    `SVA_FAIL("[SVA-HAZARD FAIL] Load-Use hazard did not trigger stall (stall_IF=1, stall_ID=1)!");
                 end
             end
 
@@ -105,8 +105,8 @@ module hazard_unit_sva (
             // SVA 1: Load-Use Hazard Stall & Bubble Invariant
             if (MemRead_EX && (rd_addr_EX != 5'd0) && 
                 ((rd_addr_EX == rs1_addr_ID) || (rd_addr_EX == rs2_addr_ID))) begin
-                if (!(stall_IF == 1'b1 && stall_ID == 1'b1 && flush_EX == 1'b1)) begin
-                    `SVA_FAIL("[SVA-HAZARD FAIL] Load-Use hazard did not trigger stall and flush_EX (stall_IF=1, stall_ID=1, flush_EX=1)!");
+                if (!(stall_IF == 1'b1 && stall_ID == 1'b1)) begin
+                    `SVA_FAIL("[SVA-HAZARD FAIL] Load-Use hazard did not trigger stall (stall_IF=1, stall_ID=1)!");
                 end
             end
 

@@ -2,14 +2,11 @@
 # Any test listed here MUST fail. If a fix causes it to pass,
 # the test MUST be removed from this list, otherwise run_redteam.py exits 1.
 
-cpu_fuzz_lat1
-cpu_fuzz_lat3
 mac_reg_abc_1bit
 mac_pipe_mac_result_1bit
 mac_pipe_c_1bit
 cpu_01_csr_raw
 cpu_02_trap_mepc
-cpu_06_mem_stall_stale
 cpu_07_subword_mem
 cpu_08_jalr_bit0
 cpu_09_branch_irq_loss
