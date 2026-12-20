@@ -46,7 +46,7 @@ FORMAL_TARGETS: List[FormalTarget] = [
     FormalTarget(
         name="aes256_core",
         filename="aes256_core.sby",
-        description="Constant 16-cycle latency, 1-cycle zeroization (1024/1152/1536 FFs)",
+        description="Constant 16-cycle latency, 1-cycle zeroization (1024/1152/1552 FFs)",
         tasks="bmc, prove, cover",
     ),
 ]
