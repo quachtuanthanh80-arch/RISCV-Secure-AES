@@ -1,95 +1,89 @@
 # ==============================================================================
-# Vivado Batch Timing Gate Script (Brief T09 / Goal G1)
+# File: synth/scripts/timing_gate.tcl
+# Vivado Batch Timing Gate for riscv-secure-aes (xc7z020clg400-1 @ 10.0 ns)
 # Arguments:
-#   argv 0: top module (top_module_axi | top_module)
+#   argv 0: top module (top_module_axi | aes256_axi | aes256_core)
 #   argv 1: target FPGA part (default: xc7z020clg400-1)
-#   argv 2: run tag prefix for reports (e.g. axi_gate, soc_gate)
+#   argv 2: run tag prefix for reports
 #   argv 3: repository root path
 #   argv 4: clock period in ns (default: 10.000)
-#   argv 5: path to imem initialization hex file (random 2048 words)
+#   argv 5: path to imem initialization hex file (4096 words for imem.sv)
+#   argv 6: CFG_MODE parameter (0=baseline_aes, 1=hardened_aes, 2=dmr_aes)
 # ==============================================================================
 
-lassign $argv top part tag R period imem_hex
+lassign $argv top part tag R period imem_hex cfg_mode
 
-if {$top eq ""} { set top "top_module_axi" }
-if {$part eq ""} { set part "xc7z020clg400-1" }
-if {$tag eq ""} { set tag $top }
-if {$R eq ""} { set R [file normalize [file dirname [info script]]/../..] }
-if {$period eq ""} { set period "10.000" }
+if {$top eq ""}      { set top "top_module_axi" }
+if {$part eq ""}     { set part "xc7z020clg400-1" }
+if {$tag eq ""}      { set tag $top }
+if {$R eq ""}        { set R [file normalize [file dirname [info script]]/../..] }
+if {$period eq ""}   { set period "10.000" }
 if {$imem_hex eq ""} { set imem_hex "rnd.hex" }
+if {$cfg_mode eq ""} { set cfg_mode "1" }
 
-set norm_hex [file normalize $imem_hex]
-# Use forward slashes for Verilog macro
-set norm_hex [string map {\\ /} $norm_hex]
+if {$top ni {"top_module_axi" "aes256_axi" "aes256_core"}} {
+    error "Unsupported top module '$top'. Expected top_module_axi, aes256_axi, or aes256_core."
+}
+if {$cfg_mode ni {"0" "1" "2"}} {
+    error "Unsupported CFG_MODE '$cfg_mode'. Expected 0, 1, or 2."
+}
+
+set norm_hex [string map {\\ /} [file normalize $imem_hex]]
+set filelist_path "$R/rtl/filelists/synth.f"
+if {![file exists $filelist_path]} {
+    error "Synthesis filelist not found: $filelist_path"
+}
 
 puts "========================================================"
-puts "  TIMING GATE SYNTHESIS & IMPLEMENTATION"
+puts "  TIMING GATE SYNTHESIS & IMPLEMENTATION (riscv-secure-aes)"
 puts "  Top Module  : $top"
+puts "  CFG_MODE    : $cfg_mode"
 puts "  Target Part : $part"
 puts "  Tag Prefix  : $tag"
 puts "  Repo Root   : $R"
 puts "  Clock Period: ${period} ns (100 MHz target: 10.0 ns)"
+puts "  Filelist    : $filelist_path"
 puts "  IMEM Hex    : $norm_hex"
 puts "========================================================"
 
-# Write macro header to include random hex in imem
+# Write macro header to initialize 16 KB BRAM IMEM so synthesis cannot prune the CPU
 set vh_fp [open "imem_init_path.vh" w]
 puts $vh_fp "`define IMEM_INIT_HEX \"$norm_hex\""
 close $vh_fp
 
 read_verilog -sv "imem_init_path.vh"
 
-# Build source list
+# Read RTL sources dynamically from rtl/filelists/synth.f (excludes *_sva.sv)
 set src {}
-# Core CPU modules
-foreach f {
-    cpu/alu.sv
-    cpu/branch_cmp.sv
-    cpu/control_unit.sv
-    cpu/hazard_unit.sv
-    cpu/imem.sv
-    cpu/dmem.sv
-    cpu/instruction_decoder.sv
-    cpu/pipe_if_id.sv
-    cpu/pipe_id_ex.sv
-    cpu/pipe_ex_mem.sv
-    cpu/pipe_mem_wb.sv
-    cpu/regfile.sv
-    cpu/riscv_cpu.sv
-    mac/baseline_mac.v
-    mac/ewma_tracker.sv
-    mac/secure_mac.v
-    security/rst_glitch_filter.sv
-} {
-    lappend src "$R/rtl/$f"
-}
-
-if {$top eq "top_module_axi"} {
-    foreach f {
-        bus/cpu_to_axi_master.v
-        bus/axi_interconnect_1m2s.v
-        cpu/dmem_axi.v
-        mac/secure_mac_axi.v
-        top/top_module_axi.v
-    } {
-        lappend src "$R/rtl/$f"
+set fl_fp [open $filelist_path r]
+while {[gets $fl_fp line] >= 0} {
+    set trimmed [string trim $line]
+    if {$trimmed eq "" || [string match "#*" $trimmed] || [string match "//*" $trimmed]} {
+        continue
     }
-} else {
-    lappend src "$R/rtl/top/top_module.v"
+    set full_path "$R/$trimmed"
+    if {![file exists $full_path]} {
+        close $fl_fp
+        error "RTL source listed in synth.f not found: $full_path"
+    }
+    lappend src $full_path
 }
+close $fl_fp
 
 read_verilog -sv $src
 
-# Read clock constraint BEFORE synth_design (crucial for timing-driven synthesis)
+# Select clock port per top module and apply OOC clock constraint before synth_design
+set clk_port [expr {$top eq "aes256_axi" ? "aclk" : "clk"}]
+set half_period [expr {$period / 2.0}]
 set xdc_file "${tag}.xdc"
 set fp [open $xdc_file w]
-puts $fp "create_clock -period $period -name sys_clk \[get_ports clk\]"
+puts $fp "create_clock -period $period -name sys_clk -waveform {0.0 $half_period} \[get_ports $clk_port\]"
 close $fp
 read_xdc -mode out_of_context $xdc_file
 
-# Configuration E: PerformanceOptimized synthesis + aggressive physical optimization
-puts ">>> Running synth_design (Directive: PerformanceOptimized)..."
-synth_design -top $top -part $part -mode out_of_context -flatten_hierarchy rebuilt -directive PerformanceOptimized
+puts ">>> Running synth_design (Directive: PerformanceOptimized, CFG_MODE=$cfg_mode)..."
+synth_design -top $top -part $part -mode out_of_context -flatten_hierarchy rebuilt \
+    -directive PerformanceOptimized -verilog_define SYNTHESIS -generic CFG_MODE=$cfg_mode
 
 puts ">>> Running opt_design (Directive: ExploreWithRemap)..."
 opt_design -directive ExploreWithRemap
@@ -113,5 +107,5 @@ report_timing_summary -file "${tag}.summary.txt"
 report_timing -max_paths 3 -file "${tag}.top3.txt"
 
 puts "========================================================"
-puts "  TIMING GATE RUN COMPLETE FOR $top ($tag)"
+puts "  TIMING GATE RUN COMPLETE FOR $top (CFG_MODE=$cfg_mode, tag=$tag)"
 puts "========================================================"
