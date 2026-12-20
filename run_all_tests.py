@@ -59,7 +59,8 @@ def main() -> int:
     env["WAVES"] = args.waves
 
     # Legacy suites still bound to the removed Secure MAC RTL are not listed here until ported to AES
-    # (tracked in handoff/HANDOFF.md, G05): benchmarks, e2e, unit_model, uvm, sv_uvm, run_xsim_uvm.
+    # (tracked in handoff/HANDOFF.md, G05): benchmarks, e2e, unit_model, uvm, sv_uvm, run_xsim_uvm,
+    # and tools/check_corner_matrix.py (tb/corner_cases/matrix.yaml still maps MAC and removed suites).
     gates_cmd = ["wsl", "-d", "Ubuntu", "--", "bash", "/mnt/d/NCKH/tools/gates/run_phase3_gates.sh"]
 
     stage_a_pre = [
@@ -84,9 +85,7 @@ def main() -> int:
             ("7. SymbiYosys Formal Proofs (BMC + Prove + Cover)", py_cmd + [str(root_dir / "formal" / "run_formal.py")]),
         ])
 
-    stage_c_post = [
-        ("8. Corner Case Verification Matrix Audit", py_cmd + [str(root_dir / "tools" / "check_corner_matrix.py")]),
-    ]
+    stage_c_post = []
     if not args.skip_heavy:
         # Sequential on purpose: the hazard-unit mutants rebuild the same redteam CPU simulator as step 6c.
         stage_c_post.append(
@@ -134,7 +133,7 @@ def main() -> int:
         for idx in sorted(parallel_results):
             results.append(parallel_results[idx])
 
-    # Stage C: Sequential Post-Barrier (Corner Matrix + In-Place RTL Mutation)
+    # Stage C: sequential post-barrier steps (RTL mutation campaign)
     for name, cmd in stage_c_post:
         passed, elapsed = run_step_streaming(name, cmd, root_dir, env)
         results.append((name, passed, elapsed))

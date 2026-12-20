@@ -117,7 +117,7 @@ def check_corner_matrix(strict: bool = False) -> int:
 
 def main():
     parser = argparse.ArgumentParser(description="Check Corner Case Verification Matrix")
-    parser.add_argument("--strict", action="store_true", help="Enforce 100% coverage (T70 requirement)")
+    parser.add_argument("--strict", action="store_true", help="Enforce 100%% coverage (T70 requirement)")
     args = parser.parse_args()
 
     rc = check_corner_matrix(strict=args.strict)
