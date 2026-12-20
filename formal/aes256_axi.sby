@@ -1,0 +1,53 @@
+[tasks]
+bmc_cfg0
+bmc_cfg1
+bmc_cfg2
+prove_cfg0
+prove_cfg1
+prove_cfg2
+cover_cfg0
+cover_cfg1
+cover_cfg2
+
+[options]
+bmc_cfg0: mode bmc
+bmc_cfg0: depth 25
+bmc_cfg1: mode bmc
+bmc_cfg1: depth 25
+bmc_cfg2: mode bmc
+bmc_cfg2: depth 25
+prove_cfg0: mode prove
+prove_cfg0: depth 3
+prove_cfg1: mode prove
+prove_cfg1: depth 3
+prove_cfg2: mode prove
+prove_cfg2: depth 3
+cover_cfg0: mode cover
+cover_cfg0: depth 22
+cover_cfg1: mode cover
+cover_cfg1: depth 22
+cover_cfg2: mode cover
+cover_cfg2: depth 22
+
+[engines]
+smtbmc z3
+
+[script]
+read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv aes256_axi.sv
+bmc_cfg0: chparam -set CFG_MODE 0 aes256_axi
+prove_cfg0: chparam -set CFG_MODE 0 aes256_axi
+cover_cfg0: chparam -set CFG_MODE 0 aes256_axi
+bmc_cfg1: chparam -set CFG_MODE 1 aes256_axi
+prove_cfg1: chparam -set CFG_MODE 1 aes256_axi
+cover_cfg1: chparam -set CFG_MODE 1 aes256_axi
+bmc_cfg2: chparam -set CFG_MODE 2 aes256_axi
+prove_cfg2: chparam -set CFG_MODE 2 aes256_axi
+cover_cfg2: chparam -set CFG_MODE 2 aes256_axi
+prep -top aes256_axi
+
+[files]
+fv_aes256_sbox_stub.sv
+../rtl/aes/aes256_mixcolumns.sv
+../rtl/aes/aes256_keysched.sv
+../rtl/aes/aes256_core.sv
+../rtl/aes/aes256_axi.sv

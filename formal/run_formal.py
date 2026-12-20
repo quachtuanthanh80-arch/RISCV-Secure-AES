@@ -46,7 +46,7 @@ FORMAL_TARGETS: List[FormalTarget] = [
     FormalTarget(
         name="aes256_core",
         filename="aes256_core.sby",
-        description="Constant 16-cycle latency, 1-cycle zeroization (1024/1152/1552 FFs)",
+        description="Constant 16-cycle latency, 1-cycle zeroization (1024/1152/1600 FFs)",
         tasks="bmc, prove, cover",
     ),
 ]
@@ -137,7 +137,10 @@ def run_sby(target: FormalTarget, log_dir: Optional[Path]) -> bool:
 
     if log_dir is not None:
         log_dir.mkdir(parents=True, exist_ok=True)
-        (log_dir / f"formal_{target.name}.log").write_text(combined, encoding="utf-8")
+        git = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True)
+        dirty = subprocess.run(["git", "status", "--porcelain", "rtl", "formal"], capture_output=True, text=True)
+        stamp = f"Commit: {git.stdout.strip()} dirty_files={len(dirty.stdout.splitlines())}\n"
+        (log_dir / f"formal_{target.name}.log").write_text(stamp + combined, encoding="utf-8")
 
     # Reject vacuous/silent success: require both rc==0 and explicit SymbiYosys PASS marker.
     passed = (proc.returncode == 0) and ("DONE (PASS, rc=0)" in combined)

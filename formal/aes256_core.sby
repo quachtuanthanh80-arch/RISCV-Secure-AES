@@ -1,0 +1,90 @@
+[tasks]
+parity_sbox
+parity_mc
+parity_ks
+bmc_cfg0
+bmc_cfg1
+bmc_cfg2
+prove_cfg0
+prove_cfg1
+prove_cfg2
+cover_cfg0
+cover_cfg1
+cover_cfg2
+
+[options]
+parity_sbox: mode bmc
+parity_sbox: depth 1
+parity_mc: mode bmc
+parity_mc: depth 1
+parity_ks: mode bmc
+parity_ks: depth 1
+bmc_cfg0: mode bmc
+bmc_cfg0: depth 25
+bmc_cfg1: mode bmc
+bmc_cfg1: depth 25
+bmc_cfg2: mode bmc
+bmc_cfg2: depth 25
+prove_cfg0: mode prove
+prove_cfg0: depth 3
+prove_cfg1: mode prove
+prove_cfg1: depth 3
+prove_cfg2: mode prove
+prove_cfg2: depth 3
+cover_cfg0: mode cover
+cover_cfg0: depth 20
+cover_cfg1: mode cover
+cover_cfg1: depth 20
+cover_cfg2: mode cover
+cover_cfg2: depth 20
+
+[engines]
+smtbmc z3
+
+[script]
+parity_sbox: read_verilog -sv -formal aes256_sbox.sv fv_aes256_parity_exact.sv
+parity_sbox: prep -top fv_aes256_parity_sbox
+
+parity_mc: read_verilog -sv -formal aes256_mixcolumns.sv fv_aes256_parity_exact.sv
+parity_mc: prep -top fv_aes256_parity_mc
+
+parity_ks: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_keysched.sv fv_aes256_parity_exact.sv
+parity_ks: prep -top fv_aes256_parity_ks
+
+bmc_cfg0: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
+bmc_cfg1: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
+bmc_cfg2: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
+prove_cfg0: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
+prove_cfg1: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
+prove_cfg2: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
+cover_cfg0: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
+cover_cfg1: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
+cover_cfg2: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
+
+bmc_cfg0: chparam -set CFG_MODE 0 aes256_core
+prove_cfg0: chparam -set CFG_MODE 0 aes256_core
+cover_cfg0: chparam -set CFG_MODE 0 aes256_core
+bmc_cfg1: chparam -set CFG_MODE 1 aes256_core
+prove_cfg1: chparam -set CFG_MODE 1 aes256_core
+cover_cfg1: chparam -set CFG_MODE 1 aes256_core
+bmc_cfg2: chparam -set CFG_MODE 2 aes256_core
+prove_cfg2: chparam -set CFG_MODE 2 aes256_core
+cover_cfg2: chparam -set CFG_MODE 2 aes256_core
+
+bmc_cfg0: prep -top aes256_core
+bmc_cfg1: prep -top aes256_core
+bmc_cfg2: prep -top aes256_core
+prove_cfg0: prep -top aes256_core
+prove_cfg1: prep -top aes256_core
+prove_cfg2: prep -top aes256_core
+cover_cfg0: prep -top aes256_core
+cover_cfg1: prep -top aes256_core
+cover_cfg2: prep -top aes256_core
+
+[files]
+../rtl/aes/aes256_sbox.sv
+../rtl/aes/aes256_mixcolumns.sv
+../rtl/aes/aes256_keysched.sv
+../rtl/aes/aes256_core.sv
+fv_aes256_sbox_stub.sv
+fv_aes256_parity_exact.sv
