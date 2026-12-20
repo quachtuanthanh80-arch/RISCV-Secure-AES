@@ -1,5 +1,5 @@
 # ==============================================================================
-# RISC-V SoC + Secure MAC Hardware Verification & ML Research Dependencies
+# RISC-V SoC + AES-256 Hardware Verification & ML Research Dependencies
 # ==============================================================================
 
 # 1. Hardware Verification & Cocotb 2.x Co-Simulation
@@ -10,7 +10,7 @@ pytest>=7.4.0
 hypothesis>=6.100.0
 
 # 2. RTL Parsing, AST Analysis & Language Linting
-pyslang>=7.0.0
+pyslang>=12.0  # API ở submodule (pyslang.syntax/ast/parsing); run_full_linter vẫn có lớp tương thích cho bản cũ
 pyyaml>=6.0.1
 
 # 3. Scientific Computing & Mathematical Modeling
