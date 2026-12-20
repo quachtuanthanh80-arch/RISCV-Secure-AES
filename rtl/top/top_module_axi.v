@@ -1,21 +1,25 @@
 `timescale 1ns/1ps
 
-module top_module_axi (
-    input  wire        clk,
-    input  wire        rst_n,
-    output wire        irq
+module top_module_axi #(
+    parameter integer CFG_MODE = 1
+)(
+    input  wire clk,
+    input  wire rst_n,
+    input  wire test_mode,
+    output wire irq
 );
 
-    // Hardware Reset Glitch Filter & Synchronous Reset Tree
+    // Hardware Reset Glitch Filter & Synchronous Reset Distribution Tree
     wire rst_n_filtered;
+    wire rst_glitch_detected;
     rst_glitch_filter #(
         .FILTER_CYCLES(3)
     ) u_rst_glitch_filter (
         .clk             (clk),
         .rst_n_in        (rst_n),
-        .test_mode       (1'b0),
+        .test_mode       (test_mode),
         .rst_n_out       (rst_n_filtered),
-        .glitch_detected ()
+        .glitch_detected (rst_glitch_detected)
     );
 
     wire [31:0] cpu_mem_addr;
@@ -104,44 +108,30 @@ module top_module_axi (
     wire        s1_axi_rvalid;
     wire        s1_axi_rready;
 
-    wire        mac_irq;
-    assign irq = mac_irq;
+    wire aes_irq;
+    assign irq = aes_irq;
 
-    wire               mac_core_valid_out;
-    wire               mac_core_rollback_out;
-    wire signed [15:0] mac_core_data_out;
-
-    (* dont_touch = "true" *)
     riscv_cpu u_cpu (
-        .clk            (clk),
-        .rst_n          (rst_n_filtered),
+        .clk       (clk),
+        .rst_n     (rst_n_filtered),
 
-        .mem_addr       (cpu_mem_addr),
-        .mem_write      (cpu_mem_write),
-        .mem_wdata      (cpu_mem_wdata),
-        .mem_valid      (cpu_mem_valid),
-        .mem_ready      (cpu_mem_ready),
-        .mem_rdata      (cpu_mem_rdata),
+        .mem_addr  (cpu_mem_addr),
+        .mem_write (cpu_mem_write),
+        .mem_wdata (cpu_mem_wdata),
+        .mem_valid (cpu_mem_valid),
+        .mem_ready (cpu_mem_ready),
+        .mem_rdata (cpu_mem_rdata),
 
-        .mac_start      (),
-        .mac_a          (),
-        .mac_b          (),
-        .mac_c          (),
-        .mac_out        (mac_core_data_out),
-        .mac_fault      (mac_irq),
-        .mac_valid      (mac_core_valid_out),
-        .mac_rollback   (mac_core_rollback_out),
+        .irq       (aes_irq),
 
-        .irq            (mac_irq),
-
-        .reg_write      (reg_write),
-        .rd_addr        (rd_addr),
-        .rs1_addr       (rs1_addr),
-        .rs2_addr       (rs2_addr),
-        .alu_out        (alu_out),
-        .pc             (pc),
-        .mem_read       (mem_read),
-        .pc_next        (pc_next)
+        .reg_write (reg_write),
+        .rd_addr   (rd_addr),
+        .rs1_addr  (rs1_addr),
+        .rs2_addr  (rs2_addr),
+        .alu_out   (alu_out),
+        .pc        (pc),
+        .mem_read  (mem_read),
+        .pc_next   (pc_next)
     );
 
     cpu_to_axi_master #(
@@ -187,35 +177,35 @@ module top_module_axi (
         .C_AXI_ADDR_WIDTH (32),
         .C_AXI_DATA_WIDTH (32)
     ) u_axi_crossbar (
-        .aclk          (clk),
-        .aresetn       (rst_n_filtered),
+        .aclk           (clk),
+        .aresetn        (rst_n_filtered),
 
         // Master Input from CPU Bridge
-        .s_axi_awaddr  (m_axi_awaddr),
-        .s_axi_awprot  (m_axi_awprot),
-        .s_axi_awvalid (m_axi_awvalid),
-        .s_axi_awready (m_axi_awready),
+        .s_axi_awaddr   (m_axi_awaddr),
+        .s_axi_awprot   (m_axi_awprot),
+        .s_axi_awvalid  (m_axi_awvalid),
+        .s_axi_awready  (m_axi_awready),
 
-        .s_axi_wdata   (m_axi_wdata),
-        .s_axi_wstrb   (m_axi_wstrb),
-        .s_axi_wvalid  (m_axi_wvalid),
-        .s_axi_wready  (m_axi_wready),
+        .s_axi_wdata    (m_axi_wdata),
+        .s_axi_wstrb    (m_axi_wstrb),
+        .s_axi_wvalid   (m_axi_wvalid),
+        .s_axi_wready   (m_axi_wready),
 
-        .s_axi_bresp   (m_axi_bresp),
-        .s_axi_bvalid  (m_axi_bvalid),
-        .s_axi_bready  (m_axi_bready),
+        .s_axi_bresp    (m_axi_bresp),
+        .s_axi_bvalid   (m_axi_bvalid),
+        .s_axi_bready   (m_axi_bready),
 
-        .s_axi_araddr  (m_axi_araddr),
-        .s_axi_arprot  (m_axi_arprot),
-        .s_axi_arvalid (m_axi_arvalid),
-        .s_axi_arready (m_axi_arready),
+        .s_axi_araddr   (m_axi_araddr),
+        .s_axi_arprot   (m_axi_arprot),
+        .s_axi_arvalid  (m_axi_arvalid),
+        .s_axi_arready  (m_axi_arready),
 
-        .s_axi_rdata   (m_axi_rdata),
-        .s_axi_rresp   (m_axi_rresp),
-        .s_axi_rvalid  (m_axi_rvalid),
-        .s_axi_rready  (m_axi_rready),
+        .s_axi_rdata    (m_axi_rdata),
+        .s_axi_rresp    (m_axi_rresp),
+        .s_axi_rvalid   (m_axi_rvalid),
+        .s_axi_rready   (m_axi_rready),
 
-        // Slave 0: Data RAM
+        // Slave 0: Data RAM (0x0000_xxxx)
         .m0_axi_awaddr  (s0_axi_awaddr),
         .m0_axi_awprot  (s0_axi_awprot),
         .m0_axi_awvalid (s0_axi_awvalid),
@@ -240,7 +230,7 @@ module top_module_axi (
         .m0_axi_rvalid  (s0_axi_rvalid),
         .m0_axi_rready  (s0_axi_rready),
 
-        // Slave 1: Secure MAC Accelerator
+        // Slave 1: AES-256 Accelerator (0x8000_xxxx)
         .m1_axi_awaddr  (s1_axi_awaddr),
         .m1_axi_awprot  (s1_axi_awprot),
         .m1_axi_awvalid (s1_axi_awvalid),
@@ -298,14 +288,11 @@ module top_module_axi (
         .s_axi_rready  (s0_axi_rready)
     );
 
-    (* dont_touch = "true" *)
-    secure_mac_axi #(
-        .IN_WIDTH               (8),
-        .OUT_WIDTH              (16),
-        .C_S_AXI_DATA_WIDTH     (32),
-        .C_S_AXI_ADDR_WIDTH     (32),
-        .USE_ADAPTIVE_THRESHOLD (1)
-    ) u_secure_mac_axi (
+    aes256_axi #(
+        .CFG_MODE           (CFG_MODE),
+        .C_S_AXI_ADDR_WIDTH (32),
+        .C_S_AXI_DATA_WIDTH (32)
+    ) u_aes256_axi (
         .aclk          (clk),
         .aresetn       (rst_n_filtered),
 
@@ -330,13 +317,13 @@ module top_module_axi (
 
         .s_axi_rdata   (s1_axi_rdata),
         .s_axi_rresp   (s1_axi_rresp),
-        .s_axi_rvalid     (s1_axi_rvalid),
-        .s_axi_rready     (s1_axi_rready),
+        .s_axi_rvalid  (s1_axi_rvalid),
+        .s_axi_rready  (s1_axi_rready),
 
-        .irq              (mac_irq),
-        .mac_valid_out    (mac_core_valid_out),
-        .mac_rollback_out (mac_core_rollback_out),
-        .mac_data_out     (mac_core_data_out)
+        .irq           (aes_irq)
     );
+
+    wire _unused_top = &{1'b0, rst_glitch_detected, reg_write, rd_addr,
+                         rs1_addr, rs2_addr, alu_out, pc, pc_next, mem_read};
 
 endmodule
