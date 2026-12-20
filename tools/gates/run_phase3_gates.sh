@@ -112,6 +112,8 @@ gate2b() {
 gate3() {
     local fail=0 log="$LOGDIR/gate3_axi_neg.log"
     { echo "=== GATE 3: AXI4-Lite & security negative tests ==="; stamp; } > "$log"
+    # tb_aes256_gate3.cpp loads its golden corner vector from $BUILD/gate2_vectors.txt
+    python3 tb/verilator/gen_fips197_vectors.py "$BUILD/gate2_vectors.txt" >> "$log" 2>&1 || fail=1
     for cfg in 0 1 2; do
         for fi in 0 1; do
             local fi_def="" fi_tag="NO_FI"

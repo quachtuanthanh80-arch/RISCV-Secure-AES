@@ -1,14 +1,9 @@
 #!/usr/bin/env python3
 """
-Mutation Testing Framework for NCKH RISC-V + Secure MAC SoC Project.
-Evaluates test suite fault-detection capabilities by injecting mutations into:
-1. Hazard Unit (rtl/cpu/hazard_unit.sv)
-2. ALU (rtl/cpu/alu.sv)
-3. Secure MAC (rtl/mac/secure_mac.v)
-4. Secure MAC AXI (rtl/mac/secure_mac_axi.v)
-5. CPU to AXI Master Bridge (rtl/bus/cpu_to_axi_master.v)
-
-Mutants include condition negation, operator replacement, and branch deletion.
+Mutation testing for riscv-secure-aes: measures how many injected RTL defects the test suites catch.
+Targets: hazard unit and ALU (Icarus testbenches), AES-256 IP (Verilator Gate 2 + Gate 3 in WSL on a private
+copy of rtl/, CFG_MODE=1) and the CPU-to-AXI master bridge. Exit 1 if a mutant cannot be applied or the kill
+rate is below 90%.
 """
 
 import os
@@ -76,6 +71,7 @@ endmodule
 """
 
 TB_BRIDGE_SV = """`timescale 1ns/1ps
+// Registered cpu_to_axi_master against an AXI4-Lite slave model with a delayed WREADY and registered B/R responses.
 module tb_bridge;
     logic clk, rst_n;
     logic [31:0] mem_addr, mem_wdata, mem_rdata;
@@ -97,178 +93,77 @@ module tb_bridge;
         forever #5 clk = ~clk;
     end
 
+    // Slave model: AWREADY/ARREADY always high, WREADY after a 2-cycle stall, B/R one cycle after capture.
+    logic [31:0] cap_awaddr, cap_wdata, cap_araddr;
+    logic aw_cap, w_cap, ar_cap;
+    logic [1:0] w_stall;
+    assign m_axi_awready = 1'b1;
+    assign m_axi_arready = 1'b1;
+    assign m_axi_wready  = (w_stall == 2'd2);
+    assign m_axi_bresp   = 2'b00;
+    assign m_axi_rresp   = 2'b00;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            aw_cap <= 0; w_cap <= 0; ar_cap <= 0; w_stall <= 0;
+            m_axi_bvalid <= 0; m_axi_rvalid <= 0; m_axi_rdata <= 0;
+            cap_awaddr <= 0; cap_wdata <= 0; cap_araddr <= 0;
+        end else begin
+            w_stall <= (m_axi_wvalid && !w_cap && w_stall != 2'd2) ? w_stall + 2'd1 : (m_axi_wvalid ? w_stall : 2'd0);
+            if (m_axi_awvalid && m_axi_awready) begin aw_cap <= 1; cap_awaddr <= m_axi_awaddr; end
+            if (m_axi_wvalid && m_axi_wready)   begin w_cap  <= 1; cap_wdata  <= m_axi_wdata;  end
+            if (aw_cap && w_cap && !m_axi_bvalid) m_axi_bvalid <= 1;
+            if (m_axi_bvalid && m_axi_bready) begin m_axi_bvalid <= 0; aw_cap <= 0; w_cap <= 0; end
+            if (m_axi_arvalid && m_axi_arready) begin ar_cap <= 1; cap_araddr <= m_axi_araddr; end
+            if (ar_cap && !m_axi_rvalid) begin m_axi_rvalid <= 1; m_axi_rdata <= cap_araddr ^ 32'hA5A5_0000; end
+            if (m_axi_rvalid && m_axi_rready) begin m_axi_rvalid <= 0; ar_cap <= 0; end
+        end
+    end
+
+    task automatic wait_ready(input string what);
+        int n;
+        n = 0;
+        while (mem_ready !== 1'b1) begin
+            @(posedge clk); #1;
+            n++;
+            if (n > 50) begin
+                $display("[FAIL] %s: mem_ready not asserted within 50 cycles", what);
+                $fatal(1);
+            end
+        end
+    endtask
+
     initial begin
-        rst_n = 0; mem_valid = 0; mem_write = 0;
-        m_axi_awready = 1; m_axi_wready = 1; m_axi_bvalid = 1; m_axi_bresp = 2'b00;
-        m_axi_arready = 1; m_axi_rvalid = 1; m_axi_rresp = 2'b00; m_axi_rdata = 32'hCAFE;
-        #20 rst_n = 1; #10;
+        rst_n = 0; mem_valid = 0; mem_write = 0; mem_addr = 0; mem_wdata = 0;
+        repeat (3) @(posedge clk);
+        rst_n = 1;
+        @(posedge clk); #1;
 
-        // Test 1: Write transaction
-        mem_addr = 32'h1000; mem_wdata = 32'h1234; mem_write = 1; mem_valid = 1; #1;
-        if (m_axi_awvalid !== 1'b1 || m_axi_wvalid !== 1'b1) begin
-            $display("[FAIL] Bridge write valid mismatch!");
+        mem_addr = 32'h0000_1000; mem_wdata = 32'h0000_1234; mem_write = 1; mem_valid = 1;
+        wait_ready("write");
+        if (cap_awaddr !== 32'h0000_1000 || cap_wdata !== 32'h0000_1234) begin
+            $display("[FAIL] write payload: awaddr=%h wdata=%h", cap_awaddr, cap_wdata);
             $fatal(1);
         end
-        if (mem_ready !== 1'b1) begin
-            $display("[FAIL] Bridge mem_ready not asserted for write!");
-            $fatal(1);
-        end
+        // The CPU holds the request across the edge that samples mem_ready (cpu_to_axi_master_sva stability rule)
+        @(posedge clk); #1;
+        mem_valid = 0;
+        repeat (2) @(posedge clk); #1;
 
-        // Test 2: Read transaction
-        mem_write = 0; mem_valid = 1; #1;
-        if (m_axi_arvalid !== 1'b1) begin
-            $display("[FAIL] Bridge read arvalid mismatch!");
+        mem_addr = 32'h0000_2004; mem_write = 0; mem_valid = 1;
+        wait_ready("read");
+        if (mem_rdata !== (32'h0000_2004 ^ 32'hA5A5_0000)) begin
+            $display("[FAIL] read data: got %h", mem_rdata);
             $fatal(1);
         end
-        if (mem_ready !== 1'b1) begin
-            $display("[FAIL] Bridge mem_ready not asserted for read!");
-            $fatal(1);
-        end
+        @(posedge clk); #1;
+        mem_valid = 0;
+        repeat (2) @(posedge clk); #1;
 
         $display("[PASS] All Bridge checks passed!");
         $finish(0);
     end
 endmodule
 """
-
-TB_MAC_SV = """`timescale 1ns/1ps
-module tb_mac;
-    logic clk, rst_n, start;
-    logic signed [7:0]  a, b;
-    logic signed [15:0] c;
-    logic test_mode, context_reset, alpha_sel;
-    logic signed [15:0] anomaly_threshold;
-    logic signed [15:0] out;
-    logic valid, fault_detected, rollback;
-    logic shadow_acc_corrupted;
-    logic [15:0] fault_event_count, rollback_event_count;
-
-    secure_mac #(.IN_WIDTH(8), .OUT_WIDTH(16)) dut (.*);
-
-    initial begin
-        clk = 0;
-        forever #5 clk = ~clk;
-    end
-
-    initial begin
-        rst_n = 0; start = 0; a = 0; b = 0; c = 0;
-        test_mode = 0; context_reset = 0; alpha_sel = 1;
-        anomaly_threshold = 16'sd30000;
-        #20 rst_n = 1; #20;
-
-        // 1. Nominal operation: 10 * 5 + 100 = 150
-        @(posedge clk);
-        a = 8'sd10; b = 8'sd5; c = 16'sd100; start = 1'b1;
-        @(posedge clk);
-        start = 1'b0;
-
-        repeat(5) @(posedge clk);
-        if (out !== 16'sd150 || fault_detected !== 1'b0) begin
-            $display("[FAIL] MAC nominal output mismatch: got %d, fault=%b", out, fault_detected);
-            $fatal(1);
-        end
-
-        // 2. Test mode fault injection: test_mode triggers mod3_mismatch
-        @(posedge clk);
-        a = 8'sd20; b = 8'sd4; c = 16'sd0; start = 1'b1; test_mode = 1'b1;
-        @(posedge clk);
-        start = 1'b0;
-
-        repeat(5) @(posedge clk);
-        if (fault_detected !== 1'b1 || rollback !== 1'b1 || out !== 16'sd150) begin
-            $display("[FAIL] MAC fault test failed: fault=%b, rollback=%b, out=%d (expected shadow 150)",
-                     fault_detected, rollback, out);
-            $fatal(1);
-        end
-
-        $display("[PASS] All MAC checks passed!");
-        $finish(0);
-    end
-endmodule
-"""
-
-TB_MAC_AXI_SV = """`timescale 1ns/1ps
-module tb_mac_axi;
-    logic aclk, aresetn;
-    logic [31:0] s_axi_awaddr, s_axi_wdata, s_axi_araddr, s_axi_rdata;
-    logic [2:0]  s_axi_awprot, s_axi_arprot;
-    logic [3:0]  s_axi_wstrb;
-    logic s_axi_awvalid, s_axi_awready;
-    logic s_axi_wvalid, s_axi_wready;
-    logic [1:0]  s_axi_bresp, s_axi_rresp;
-    logic s_axi_bvalid, s_axi_bready;
-    logic s_axi_arvalid, s_axi_arready;
-    logic s_axi_rvalid, s_axi_rready;
-    logic interrupt_out;
-
-    secure_mac_axi #(
-        .IN_WIDTH(8), .OUT_WIDTH(16),
-        .C_S_AXI_DATA_WIDTH(32), .C_S_AXI_ADDR_WIDTH(32)
-    ) dut (.*);
-
-    initial begin
-        aclk = 0;
-        forever #5 aclk = ~aclk;
-    end
-
-    task axi_write(input [31:0] addr, input [31:0] data);
-        @(posedge aclk);
-        s_axi_awaddr = addr; s_axi_awvalid = 1;
-        s_axi_wdata = data;  s_axi_wstrb = 4'b1111; s_axi_wvalid = 1;
-        s_axi_bready = 1;
-        @(posedge aclk);
-        while (!(s_axi_awready && s_axi_wready)) @(posedge aclk);
-        s_axi_awvalid = 0; s_axi_wvalid = 0;
-        while (!s_axi_bvalid) @(posedge aclk);
-        s_axi_bready = 0;
-    endtask
-
-    task axi_read(input [31:0] addr, output [31:0] data);
-        @(posedge aclk);
-        s_axi_araddr = addr; s_axi_arvalid = 1; s_axi_rready = 1;
-        @(posedge aclk);
-        while (!s_axi_arready) @(posedge aclk);
-        s_axi_arvalid = 0;
-        while (!s_axi_rvalid) @(posedge aclk);
-        data = s_axi_rdata;
-        s_axi_rready = 0;
-    endtask
-
-    initial begin
-        bit [31:0] rdata;
-        aresetn = 0;
-        s_axi_awvalid = 0; s_axi_wvalid = 0; s_axi_bready = 0;
-        s_axi_arvalid = 0; s_axi_rready = 0;
-        #20 aresetn = 1; #20;
-
-        // Write A=10, B=5, C=100
-        axi_write(32'h00, 32'd10);
-        axi_write(32'h04, 32'd5);
-        axi_write(32'h08, 32'd100);
-        // Start
-        axi_write(32'h0C, 32'd1);
-
-        // Poll status
-        repeat(10) @(posedge aclk);
-        axi_read(32'h14, rdata);
-        if (!rdata[1]) begin
-            $display("[FAIL] AXI STATUS done bit not set!");
-            $fatal(1);
-        end
-
-        // Read OUT
-        axi_read(32'h10, rdata);
-        if (rdata[15:0] !== 16'd150) begin
-            $display("[FAIL] AXI OUT mismatch: expected 150, got %d", rdata);
-            $fatal(1);
-        end
-
-        $display("[PASS] All AXI checks passed!");
-        $finish(0);
-    end
-endmodule
-"""
-
 
 def run_iverilog_test(src_files: List[Path], top_name: str, build_dir: Path) -> bool:
     """Compiles and runs a Verilog simulation with iverilog/vvp. Returns True if test passes, False on fail."""
@@ -455,104 +350,96 @@ def test_alu_mutants(mut_dir: Path) -> List[Tuple[str, str, bool, str]]:
     return results
 
 
-def test_mac_mutants(mut_dir: Path) -> List[Tuple[str, str, bool, str]]:
+AES_MUTANTS = [
+    # (id, rtl file, description, target, replacement)
+    ("AES_M1", "rtl/aes/aes256_core.sv", "Wrong round count (13 rounds)",
+     "if (round_cnt_q == 4'd13) begin", "if (round_cnt_q == 4'd12) begin"),
+    ("AES_M2", "rtl/aes/aes256_core.sv", "Drop initial AddRoundKey whitening",
+     "state_reg   <= din_in ^ key_in[255:128];", "state_reg   <= din_in;"),
+    ("AES_M3", "rtl/aes/aes256_axi.sv", "KEY/DIN reads leak key_regs[0]",
+     "8'h20, 8'h24, 8'h28, 8'h2C: rd_mux_data = 32'h0;", "8'h20, 8'h24, 8'h28, 8'h2C: rd_mux_data = key_regs[0];"),
+    ("AES_M4", "rtl/aes/aes256_axi.sv", "DOUT0 readable while busy/alert",
+     "8'h30: rd_mux_data = dout_readable ? dout_regs[0] : 32'h0;", "8'h30: rd_mux_data = dout_regs[0];"),
+    ("AES_M5", "rtl/aes/aes256_axi.sv", "No write protection while BUSY/FAULT_ALERT",
+     "wire any_busy_or_alert = core_busy || start_pulse_q || self_test_pulse_q || core_fault_alert;",
+     "wire any_busy_or_alert = 1'b0;"),
+    ("AES_M6", "rtl/aes/aes256_axi.sv", "CTRL.SW_ZEROIZE ignored",
+     "                        sw_zeroize_pulse_q <= 1'b1;", "                        sw_zeroize_pulse_q <= 1'b0;"),
+    ("AES_M7", "rtl/aes/aes256_core.sv", "Zeroization skips state_reg",
+     "// 1-Cycle Synchronous Zeroization of all core secret registers\n                state_reg      <= 128'h0;\n",
+     "// 1-Cycle Synchronous Zeroization of all core secret registers\n"),
+    # Dropping only the [1:0] term of wr_aligned is an equivalent mutant: is_valid_reg_off() already rejects
+    # every unaligned offset, so the write-response path itself is mutated instead.
+    ("AES_M8", "rtl/aes/aes256_axi.sv", "Invalid write address returns OKAY",
+     "bresp_q      <= wr_addr_ok ? AXI_RESP_OKAY : AXI_RESP_SLVERR;", "bresp_q      <= AXI_RESP_OKAY;"),
+    ("AES_M9", "rtl/aes/aes256_core.sv", "Parity checker disabled (hardened_aes)",
+     "assign parity_fault_raw = par_err_state || par_err_ks || par_err_in || par_err_dout;",
+     "assign parity_fault_raw = 1'b0;"),
+    ("AES_M10", "rtl/aes/aes256_axi.sv", "irq never asserted",
+     "assign irq = core_fault_alert && irq_en_q;", "assign irq = 1'b0;"),
+]
+
+
+def _wsl_path(path: Path) -> str:
+    drive, rest = str(path.resolve()).split(":", 1)
+    return f"/mnt/{drive.lower()}{rest.replace(chr(92), '/')}"
+
+
+def _run_aes_gates(work_root: Path) -> Tuple[bool, str]:
+    """Build and run Gate 2 and Gate 3 (CFG_MODE=1) against the RTL copy under work_root; True if both pass.
+    tb_aes256_gate3.cpp reads its golden corner vector from sim_build/phase3/gate2_vectors.txt (cwd-relative)."""
+    repo = _wsl_path(REPO_ROOT)
+    work = _wsl_path(work_root)
+    script = f"""
+set -u
+cd '{work}'
+mkdir -p sim_build/phase3
+python3 '{repo}/tb/verilator/gen_fips197_vectors.py' sim_build/phase3/gate2_vectors.txt > /dev/null || exit 10
+verilator --cc --exe --build -j 0 -Wall -DSYNTHESIS --public-flat-rw -GCFG_MODE=1 -CFLAGS '-DTEST_CFG_MODE=1' \\
+  -f rtl/filelists/synth.f --top-module aes256_axi '{repo}/tb/verilator/tb_aes256_gate2.cpp' --Mdir obj_g2 > build_g2.log 2>&1 || exit 11
+./obj_g2/Vaes256_axi sim_build/phase3/gate2_vectors.txt > run_g2.log 2>&1
+grep -q 'TB_RESULT: GATE2_PASS' run_g2.log || exit 12
+verilator --cc --exe --build -j 0 -Wall -DSYNTHESIS --public-flat-rw -GCFG_MODE=1 \\
+  -CFLAGS '-DTEST_CFG_MODE=1 -DTEST_ENABLE_FI_DEMO=0' \\
+  -f rtl/filelists/synth.f --top-module aes256_axi '{repo}/tb/verilator/tb_aes256_gate3.cpp' --Mdir obj_g3 > build_g3.log 2>&1 || exit 13
+./obj_g3/Vaes256_axi > run_g3.log 2>&1
+grep -q 'TB_RESULT: GATE3_AES256_PASS' run_g3.log || exit 14
+exit 0
+"""
+    env = dict(os.environ, MSYS_NO_PATHCONV="1")
+    proc = subprocess.run(["wsl", "-d", "Ubuntu", "--", "bash", "-c", script],
+                          capture_output=True, text=True, env=env)
+    stage = {0: "both gates passed", 10: "vector generation failed", 11: "Gate 2 build failed",
+             12: "Gate 2 golden mismatch", 13: "Gate 3 build failed", 14: "Gate 3 check failed"}
+    return proc.returncode == 0, stage.get(proc.returncode, f"exit {proc.returncode}")
+
+
+def test_aes_mutants(mut_dir: Path) -> List[Tuple[str, str, bool, str]]:
+    """Each mutant edits one RTL file in a private copy of rtl/ and is killed if Gate 2 or Gate 3 fails."""
     results = []
-    src_path = REPO_ROOT / "rtl" / "mac" / "secure_mac.v"
-    src = src_path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    base_root = mut_dir / "aes_baseline"
+    if base_root.exists():
+        shutil.rmtree(base_root)
+    shutil.copytree(REPO_ROOT / "rtl", base_root / "rtl", ignore=shutil.ignore_patterns("graphify-out"))
+    ok, note = _run_aes_gates(base_root)
+    if not ok:
+        print(f"  [ERROR] Unmutated AES RTL does not pass Gate 2/3 ({note}); mutants cannot be judged.")
+        return [("AES_BASE", "aes: unmutated baseline", False, f"Baseline failed: {note}")]
 
-    tb_path = mut_dir / "tb_mac.sv"
-    tb_path.write_text(TB_MAC_SV, encoding="utf-8")
-
-    dep_files = [
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker_sva.sv",
-    ]
-
-    muts = {
-        "MAC_M1": (
-            "Disable stage2 prod mismatch",
-            "wire stage2_prod_mismatch = (stage2_prod_mod3 != expected_prod_mod3_comb);",
-            "wire stage2_prod_mismatch = 1'b0;",
-        ),
-        "MAC_M2": (
-            "Disable mod3 mismatch detection",
-            "wire mod3_mismatch = (pipe_expected_mod3 != pipe_out_mod3) | test_mode_active;",
-            "wire mod3_mismatch = 1'b0;",
-        ),
-        "MAC_M3": (
-            "Suppress rollback on fault",
-            "rollback                <= 1'b1;",
-            "rollback                <= 1'b0;",
-        ),
-        "MAC_M4": (
-            "Corrupt shadow accumulator checkpoint",
-            "shadow_accumulator      <= pipe_mac_result;",
-            "shadow_accumulator      <= '0;",
-        ),
-    }
-
-    for mid, (desc, tgt, rep) in muts.items():
-        if tgt not in src:
-            results.append((mid, f"secure_mac: {desc}", False, "Target string not matched"))
+    for mid, rel, desc, tgt, rep in AES_MUTANTS:
+        src = (REPO_ROOT / rel).read_text(encoding="utf-8").replace("\r\n", "\n")
+        if src.count(tgt) != 1:
+            results.append((mid, f"aes: {desc}", False, f"Target string matched {src.count(tgt)} times"))
             continue
-
-        mut_mac = mut_dir / "secure_mac.v"
-        mut_mac.write_text(src.replace(tgt, rep), encoding="utf-8")
-
-        passed = run_iverilog_test([mut_mac] + dep_files + [tb_path], "tb_mac", mut_dir)
+        work_root = mut_dir / f"aes_{mid}"
+        if work_root.exists():
+            shutil.rmtree(work_root)
+        shutil.copytree(REPO_ROOT / "rtl", work_root / "rtl", ignore=shutil.ignore_patterns("graphify-out"))
+        (work_root / rel).write_text(src.replace(tgt, rep), encoding="utf-8", newline="\n")
+        passed, note = _run_aes_gates(work_root)
         caught = not passed
-        results.append((mid, f"secure_mac: {desc}", caught, "Caught by MAC SVA / Golden check" if caught else "Survived"))
-
-    return results
-
-
-def test_mac_axi_mutants(mut_dir: Path) -> List[Tuple[str, str, bool, str]]:
-    results = []
-    src_path = REPO_ROOT / "rtl" / "mac" / "secure_mac_axi.v"
-    src = src_path.read_text(encoding="utf-8").replace("\r\n", "\n")
-
-    tb_path = mut_dir / "tb_mac_axi.sv"
-    tb_path.write_text(TB_MAC_AXI_SV, encoding="utf-8")
-
-    dep_files = [
-        REPO_ROOT / "rtl" / "mac" / "secure_mac.v",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_axi_sva.sv",
-    ]
-
-    muts = {
-        "AXI_M1": (
-            "Disable write handshake",
-            "wire slv_reg_wren = write_handshake;",
-            "wire slv_reg_wren = 1'b0;",
-        ),
-        "AXI_M2": (
-            "Suppress done bit in status word",
-            "((status_done_sticky | mac_core_valid) & ~smu_safe_state),",
-            "1'b0,",
-        ),
-        "AXI_M3": (
-            "Zero read output register",
-            "ADDR_MAC_OUT:       reg_data_out = {{(C_S_AXI_DATA_WIDTH-OUT_WIDTH){mac_core_out[OUT_WIDTH-1]}}, mac_core_out};",
-            "ADDR_MAC_OUT:       reg_data_out = 32'h0;",
-        ),
-    }
-
-    for mid, (desc, tgt, rep) in muts.items():
-        if tgt not in src:
-            results.append((mid, f"secure_mac_axi: {desc}", False, "Target string not matched"))
-            continue
-
-        mut_axi = mut_dir / "secure_mac_axi.v"
-        mut_axi.write_text(src.replace(tgt, rep), encoding="utf-8")
-
-        passed = run_iverilog_test([mut_axi] + dep_files + [tb_path], "tb_mac_axi", mut_dir)
-        caught = not passed
-        results.append((mid, f"secure_mac_axi: {desc}", caught, "Caught by AXI Handshake/Data check" if caught else "Survived"))
-
+        print(f"  {mid}: {'KILLED' if caught else 'SURVIVED'} ({note})")
+        results.append((mid, f"aes: {desc}", caught, note if caught else "Survived Gate 2 + Gate 3"))
     return results
 
 
@@ -571,24 +458,34 @@ def test_bridge_mutants(mut_dir: Path) -> List[Tuple[str, str, bool, str]]:
     muts = {
         "BRG_M1": (
             "Drop AWVALID generation",
-            "assign m_axi_awvalid = is_write;",
-            "assign m_axi_awvalid = 1'b0;",
+            "m_axi_awvalid <= 1'b1;",
+            "m_axi_awvalid <= 1'b0;",
         ),
         "BRG_M2": (
             "Drop ARVALID generation",
-            "assign m_axi_arvalid = is_read;",
-            "assign m_axi_arvalid = 1'b0;",
+            "m_axi_arvalid <= 1'b1;",
+            "m_axi_arvalid <= 1'b0;",
         ),
         "BRG_M3": (
-            "Never assert mem_ready",
-            "assign mem_ready = is_write ? (m_axi_bvalid & m_axi_awready & m_axi_wready) :\n                       is_read  ? (m_axi_rvalid & m_axi_arready) : 1'b1;",
-            "assign mem_ready = 1'b0;",
+            "Never assert mem_ready after a write",
+            "m_axi_bready <= 1'b0;\n                        mem_ready    <= 1'b1;",
+            "m_axi_bready <= 1'b0;\n                        mem_ready    <= 1'b0;",
+        ),
+        "BRG_M4": (
+            "Read data not captured",
+            "mem_rdata    <= m_axi_rdata;",
+            "mem_rdata    <= {C_M_AXI_DATA_WIDTH{1'b0}};",
         ),
     }
 
+    base_brg = mut_dir / "cpu_to_axi_master.v"
+    base_brg.write_text(src, encoding="utf-8")
+    if not run_iverilog_test([base_brg] + dep_files + [tb_path], "tb_bridge", mut_dir):
+        return [("BRG_BASE", "bridge: unmutated baseline", False, "Baseline failed: tb_bridge")]
+
     for mid, (desc, tgt, rep) in muts.items():
-        if tgt not in src:
-            results.append((mid, f"bridge: {desc}", False, "Target string not matched"))
+        if src.count(tgt) != 1:
+            results.append((mid, f"bridge: {desc}", False, f"Target string matched {src.count(tgt)} times"))
             continue
 
         mut_brg = mut_dir / "cpu_to_axi_master.v"
@@ -607,27 +504,23 @@ def run_mutation_campaign() -> int:
     print("=" * 80)
     print("      RTL MUTATION TESTING CAMPAIGN (T08 BASELINE MEASUREMENT)")
     print("=" * 80)
-    print("Evaluating test suite kill rate across 5 core RTL hardware modules...\n")
+    print("Evaluating test suite kill rate across hazard unit, ALU, AES-256 IP and CPU-to-AXI bridge...\n")
 
     all_results = []
 
-    print("[1/5] Evaluating Hazard Unit Mutants (7 Mutants)...")
+    print("[1/4] Evaluating Hazard Unit Mutants (7 Mutants)...")
     hz_res = test_hazard_unit_mutants(MUT_BUILD_DIR)
     all_results.extend(hz_res)
 
-    print("[2/5] Evaluating ALU Mutants (5 Mutants)...")
+    print("[2/4] Evaluating ALU Mutants (5 Mutants)...")
     alu_res = test_alu_mutants(MUT_BUILD_DIR)
     all_results.extend(alu_res)
 
-    print("[3/5] Evaluating Secure MAC Mutants (4 Mutants)...")
-    mac_res = test_mac_mutants(MUT_BUILD_DIR)
-    all_results.extend(mac_res)
+    print(f"[3/4] Evaluating AES-256 IP Mutants ({len(AES_MUTANTS)} Mutants, Gate 2 + Gate 3, CFG_MODE=1)...")
+    aes_res = test_aes_mutants(MUT_BUILD_DIR)
+    all_results.extend(aes_res)
 
-    print("[4/5] Evaluating Secure MAC AXI Mutants (3 Mutants)...")
-    axi_res = test_mac_axi_mutants(MUT_BUILD_DIR)
-    all_results.extend(axi_res)
-
-    print("[5/5] Evaluating CPU-to-AXI Bridge Mutants (3 Mutants)...")
+    print("[4/4] Evaluating CPU-to-AXI Bridge Mutants (4 Mutants)...")
     brg_res = test_bridge_mutants(MUT_BUILD_DIR)
     all_results.extend(brg_res)
 
@@ -660,11 +553,14 @@ def run_mutation_campaign() -> int:
     else:
         print("\nAll mutants successfully caught! 100% Mutation Kill Rate achieved!")
 
+    stale = [mid for mid, _, _, note in all_results if note.startswith(("Target string", "Baseline failed"))]
+    if stale:
+        print(f"\n[FAIL] Mutants that could not be applied or judged: {', '.join(stale)}")
+        return 1
     if kill_rate < 90.0:
-        print(f"\n[NOTE] Baseline Mutation Kill Rate {kill_rate:.1f}% is below T70 gate target (>= 90%).")
-    else:
-        print(f"\n[PASS] Mutation Kill Rate {kill_rate:.1f}% meets T70 target (>= 90%)!")
-
+        print(f"\n[FAIL] Mutation Kill Rate {kill_rate:.1f}% is below the target (>= 90%).")
+        return 1
+    print(f"\n[PASS] Mutation Kill Rate {kill_rate:.1f}% meets the target (>= 90%).")
     return 0
 
 

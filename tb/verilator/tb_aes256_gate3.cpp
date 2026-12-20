@@ -448,6 +448,14 @@ int main(int argc, char** argv) {
     }
     // Test WO KEY/DIN during BUSY and RETRY_EN ignore during BUSY
     check(tb.wr(REG_CTRL, CTRL_START | CTRL_IRQ_EN | CTRL_RETRY_EN) == RESP_OKAY, "3.3b restart C3");
+    // dout_regs still hold the previous C3 ciphertext here, so the BUSY gate is what keeps DOUT reads at 0
+    check(tb.dut.rootp->aes256_axi__DOT__core_busy == 1, "3.4b core is BUSY with stale DOUT buffered");
+    check(tb.dut.rootp->aes256_axi__DOT__dout_regs[0] == C3_CT[0], "3.4b stale C3 CT still held in dout_regs");
+    for (int i = 0; i < 4; ++i) {
+        uint8_t rr = 0;
+        uint32_t dv = tb.rd(REG_DOUT0 + 4u * i, &rr);
+        check(rr == RESP_OKAY && dv == 0u, "3.4b stale DOUT gated to 0 while BUSY");
+    }
     check(tb.wr(REG_CTRL, CTRL_START | CTRL_IRQ_EN) == RESP_OKAY, "3.3b try clearing RETRY_EN while BUSY");
     // Check CTRL.RETRY_EN stayed 1
     {
