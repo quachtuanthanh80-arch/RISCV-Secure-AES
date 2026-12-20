@@ -48,7 +48,7 @@ module rst_glitch_filter #(
     // When reset is asserted (sync_2 == 0), reset tree is asserted synchronously.
     // When reset is deasserted, requires FILTER_CYCLES consecutive 1s.
     always_ff @(posedge clk) begin
-        if (sync_1 == 1'b0) begin
+        if (sync_2 == 1'b0) begin
             rst_filtered <= 1'b0;
         end else if (sample_pipe == {FILTER_CYCLES{1'b1}}) begin
             rst_filtered <= 1'b1;
@@ -66,3 +66,4 @@ module rst_glitch_filter #(
 endmodule
 
 `endif // RST_GLITCH_FILTER_SV
+

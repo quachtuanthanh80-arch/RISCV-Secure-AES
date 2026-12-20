@@ -5,7 +5,7 @@ module control_unit (
     input  logic [6:0] funct7,
 
     output logic       RegWrite,
-    output logic [1:0] ResultSrc,  // 00: ALU, 01: Mem, 10: PC+4 (for JAL/JALR), 11: MAC
+    output logic [1:0] ResultSrc,  // 00: ALU, 01: Mem, 10: PC+4 (for JAL/JALR)
     output logic       MemWrite,
     output logic       MemRead,
     output logic       Branch,
@@ -13,9 +13,7 @@ module control_unit (
     output logic [1:0] ALUSrcA,    // 00: rs1, 01: PC, 10: 0
     output logic [1:0] ALUSrcB,    // 00: rs2, 01: imm, 10: 4
     output logic [3:0] ALUOp,
-    output logic [2:0] ImmSrc,     // 000: I, 001: S, 010: B, 011: J, 100: U
-
-    output logic       MacStart    // Custom control signal for MAC operation
+    output logic [2:0] ImmSrc      // 000: I, 001: S, 010: B, 011: J, 100: U
 );
 
     // Opcodes
@@ -41,7 +39,6 @@ module control_unit (
         ALUSrcB   = 2'b00;
         ALUOp     = 4'b0000;
         ImmSrc    = 3'b000;
-        MacStart  = 1'b0;
 
         case (opcode)
             RType: begin
@@ -140,4 +137,7 @@ module control_unit (
             default: ;
         endcase
     end
+
+    wire _unused = &{1'b0, funct7[6], funct7[4:0]};
 endmodule
+

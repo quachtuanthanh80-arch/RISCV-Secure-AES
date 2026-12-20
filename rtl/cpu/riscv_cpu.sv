@@ -10,15 +10,6 @@ module riscv_cpu (
     input  wire        mem_ready,
     input  wire [31:0] mem_rdata,
 
-    output wire        mac_start,
-    output wire [7:0]  mac_a,
-    output wire [7:0]  mac_b,
-    output wire [15:0] mac_c,
-    input  wire [15:0] mac_out,
-    input  wire        mac_fault,
-    input  wire        mac_valid,
-    input  wire        mac_rollback,
-
     input  wire        irq,
 
     output wire        reg_write,
@@ -42,7 +33,7 @@ module riscv_cpu (
     logic [31:0] imm_i, imm_s, imm_b, imm_u, imm_j, Imm_ID;
     logic [31:0] rs1_data_ID, rs2_data_ID;
     
-    logic RegWrite_ID, MemWrite_ID, MemRead_ID, Branch_ID, Jump_ID, MacStart_ID;
+    logic RegWrite_ID, MemWrite_ID, MemRead_ID, Branch_ID, Jump_ID;
     logic [1:0] ResultSrc_ID, ALUSrcA_ID, ALUSrcB_ID;
     logic [3:0] ALUOp_ID;
     logic [2:0] ImmSrc_ID;
@@ -59,6 +50,7 @@ module riscv_cpu (
     logic [31:0] ALU_A, ALU_B, ALUResult_EX;
     logic [31:0] forward_valA, forward_valB;
     logic zero_EX, carry_EX;
+    logic [3:0] rs1_parity_err_unused, rs2_parity_err_unused;
     
     logic RegWrite_MEM, MemWrite_MEM, MemRead_MEM;
     logic [1:0] ResultSrc_MEM;
@@ -215,7 +207,7 @@ module riscv_cpu (
     assign imem_addr = (!rst_n) ? 32'd0 : (!stall_IF || ecc_trap_fire) ? PCNext_IF : PC_IF;
 
     imem #(
-        .MEM_WORDS(2048)
+        .MEM_WORDS(4096)
     ) u_imem (
         .clk(clk),
         .a  (imem_addr),
@@ -264,8 +256,7 @@ module riscv_cpu (
         .ALUSrcA  (ALUSrcA_ID),
         .ALUSrcB  (ALUSrcB_ID),
         .ALUOp    (ALUOp_ID),
-        .ImmSrc   (ImmSrc_ID),
-        .MacStart (MacStart_ID)
+        .ImmSrc   (ImmSrc_ID)
     );
     
     always_comb begin
@@ -292,8 +283,8 @@ module riscv_cpu (
         .rd_addr           (rd_addr_WB),
         .rd_data           (Result_WB),
         .regfile_ecc_fault (regfile_ecc_fault),
-        .rs1_parity_err    (),
-        .rs2_parity_err    ()
+        .rs1_parity_err    (rs1_parity_err_unused),
+        .rs2_parity_err    (rs2_parity_err_unused)
     );
     
     wire is_jalr_ID = (opcode == 7'b1100111);
@@ -423,8 +414,8 @@ module riscv_cpu (
 
 `ifndef SYNTHESIS
     // CPU-23 SVA: forwardX == 10 requires valid forwarding source in MEM stage
-    always @(posedge clk) begin
-        if (rst_n !== 1'b0) begin
+    always @(posedge clk or negedge rst_n) begin
+        if (rst_n) begin
             if (forwardA_EX == 2'b10 && ResultSrc_MEM != 2'b00 && ResultSrc_MEM != 2'b10) begin
                 $fatal(1, "[SVA FAIL] CPU-23: forwardA_EX is 2'b10 but ResultSrc_MEM is invalid for forwarding!");
             end
@@ -502,13 +493,7 @@ module riscv_cpu (
     assign mem_valid = MemRead_MEM | MemWrite_MEM;
     
     assign ReadData_MEM = mem_rdata;
-    
-    // Custom MAC coprocessor interface - safely tied off to eliminate dangling ports (F03)
-    assign mac_start = 1'b0;
-    assign mac_a     = 8'h00;
-    assign mac_b     = 8'h00;
-    assign mac_c     = 16'h0000;
-    
+
     // TẦNG PIPELINE: MEM/WB (chèn bubble khi MEM đang chờ bus phản hồi mem_ready)
     wire pipe_mem_wb_RegWrite_in = stall_MEM ? 1'b0 : RegWrite_MEM;
 
@@ -588,5 +573,8 @@ module riscv_cpu (
     assign pc        = PC_IF;
     assign mem_read  = MemRead_MEM;
     assign pc_next   = PCNext_IF;
+
+    wire _unused_cpu = &{1'b0, zero_EX, carry_EX, Branch_EX, Jump_EX,
+                         rs1_parity_err_unused, rs2_parity_err_unused};
 
 endmodule

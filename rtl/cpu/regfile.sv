@@ -21,7 +21,7 @@ module regfile (
 );
 
     function automatic logic calc_odd_parity(input logic [7:0] b);
-        return ~(^b);
+        calc_odd_parity = ~(^b);
     endfunction
 
     logic [31:0] registers [31:0];
