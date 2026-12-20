@@ -181,6 +181,16 @@ module aes256_axi #(
         end
     endgenerate
 
+`ifdef VERILATOR_FI
+    logic fi_axi_dout_par_sa0 = 1'b0;
+    logic fi_axi_dout_par_sa1 = 1'b0;
+    logic axi_dout_par_err_eff;
+    assign axi_dout_par_err_eff = (axi_dout_par_err & ~fi_axi_dout_par_sa0) | fi_axi_dout_par_sa1;
+`else
+    logic axi_dout_par_err_eff;
+    assign axi_dout_par_err_eff = axi_dout_par_err;
+`endif
+
     aes256_core #(
         .CFG_MODE (CFG_MODE)
     ) u_aes_core (
@@ -189,7 +199,7 @@ module aes256_axi #(
         .start_i             (start_pulse_q),
         .self_test_start_i   (self_test_pulse_q),
         .sw_zeroize_i        (sw_zeroize_pulse_q),
-        .ext_fault_i         (axi_dout_par_err),
+        .ext_fault_i         (axi_dout_par_err_eff),
         .retry_en_i          (retry_en_q),
         .key_reloaded_i      (key_reloaded_q),
         .key_in              (key_bus),
@@ -222,7 +232,7 @@ module aes256_axi #(
 
     wire any_busy_or_alert = core_busy || start_pulse_q || self_test_pulse_q || core_fault_alert;
     wire dout_readable     = dout_valid_buf_q && core_done && !core_busy &&
-                             !core_retry_active && !core_fault_alert && !core_zeroized && !axi_dout_par_err;
+                             !core_retry_active && !core_fault_alert && !core_zeroized && !axi_dout_par_err_eff;
 
     logic [1:0] cfg_id_val;
     assign cfg_id_val = CFG_MODE[1:0];
@@ -383,19 +393,19 @@ module aes256_axi #(
                     kidx = wr_off[4:2];
                     if (eff_wstrb[0]) begin
                         key_regs[kidx][7:0]      <= eff_wdata[7:0];
-                        key_parity_regs[kidx][0] <= (CFG_MODE == 1) ? ^(eff_wdata[7:0])   : 1'b0;
+                        key_parity_regs[kidx][0] <= (CFG_MODE != 0) ? ^(eff_wdata[7:0])   : 1'b0;
                     end
                     if (eff_wstrb[1]) begin
                         key_regs[kidx][15:8]     <= eff_wdata[15:8];
-                        key_parity_regs[kidx][1] <= (CFG_MODE == 1) ? ^(eff_wdata[15:8])  : 1'b0;
+                        key_parity_regs[kidx][1] <= (CFG_MODE != 0) ? ^(eff_wdata[15:8])  : 1'b0;
                     end
                     if (eff_wstrb[2]) begin
                         key_regs[kidx][23:16]    <= eff_wdata[23:16];
-                        key_parity_regs[kidx][2] <= (CFG_MODE == 1) ? ^(eff_wdata[23:16]) : 1'b0;
+                        key_parity_regs[kidx][2] <= (CFG_MODE != 0) ? ^(eff_wdata[23:16]) : 1'b0;
                     end
                     if (eff_wstrb[3]) begin
                         key_regs[kidx][31:24]    <= eff_wdata[31:24];
-                        key_parity_regs[kidx][3] <= (CFG_MODE == 1) ? ^(eff_wdata[31:24]) : 1'b0;
+                        key_parity_regs[kidx][3] <= (CFG_MODE != 0) ? ^(eff_wdata[31:24]) : 1'b0;
                     end
                     if (|eff_wstrb) begin
                         key_written_mask_q[kidx] <= 1'b1;
@@ -408,19 +418,19 @@ module aes256_axi #(
                     didx = wr_off[3:2];
                     if (eff_wstrb[0]) begin
                         din_regs[didx][7:0]      <= eff_wdata[7:0];
-                        din_parity_regs[didx][0] <= (CFG_MODE == 1) ? ^(eff_wdata[7:0])   : 1'b0;
+                        din_parity_regs[didx][0] <= (CFG_MODE != 0) ? ^(eff_wdata[7:0])   : 1'b0;
                     end
                     if (eff_wstrb[1]) begin
                         din_regs[didx][15:8]     <= eff_wdata[15:8];
-                        din_parity_regs[didx][1] <= (CFG_MODE == 1) ? ^(eff_wdata[15:8])  : 1'b0;
+                        din_parity_regs[didx][1] <= (CFG_MODE != 0) ? ^(eff_wdata[15:8])  : 1'b0;
                     end
                     if (eff_wstrb[2]) begin
                         din_regs[didx][23:16]    <= eff_wdata[23:16];
-                        din_parity_regs[didx][2] <= (CFG_MODE == 1) ? ^(eff_wdata[23:16]) : 1'b0;
+                        din_parity_regs[didx][2] <= (CFG_MODE != 0) ? ^(eff_wdata[23:16]) : 1'b0;
                     end
                     if (eff_wstrb[3]) begin
                         din_regs[didx][31:24]    <= eff_wdata[31:24];
-                        din_parity_regs[didx][3] <= (CFG_MODE == 1) ? ^(eff_wdata[31:24]) : 1'b0;
+                        din_parity_regs[didx][3] <= (CFG_MODE != 0) ? ^(eff_wdata[31:24]) : 1'b0;
                     end
                 end
 
@@ -458,5 +468,123 @@ module aes256_axi #(
 
     wire _unused_axi = &{1'b0, s_axi_awprot, s_axi_arprot, eff_awaddr[31:16], s_axi_araddr[31:16],
                          core_dout, core_dout_p, core_dout_p_capture};
+
+`ifdef FORMAL
+    reg f_past_valid_axi = 1'b0;
+    reg f_saw_key_wr = 1'b0;
+    reg f_aw_only = 1'b0;
+    reg f_w_only  = 1'b0;
+    reg [1:0] f_exp_bresp = 2'b00;
+    reg [1:0] f_b_stall = 2'd0;
+    reg [1:0] f_r_stall = 2'd0;
+
+    always @(*) begin
+        if (!f_past_valid_axi) assume(!aresetn);
+    end
+
+    always @(posedge aclk) begin
+        f_past_valid_axi <= 1'b1;
+
+        if (!aresetn) begin
+            assert(!s_axi_bvalid);
+            assert(!s_axi_rvalid);
+            f_saw_key_wr <= 1'b0;
+            f_aw_only    <= 1'b0;
+            f_w_only     <= 1'b0;
+            f_exp_bresp  <= 2'b00;
+            f_b_stall    <= 2'd0;
+            f_r_stall    <= 2'd0;
+        end else begin
+            if (wr_commit) begin
+                f_exp_bresp <= wr_addr_ok ? AXI_RESP_OKAY : AXI_RESP_SLVERR;
+                if (wr_addr_ok && (wr_off <= 8'h1C) && (eff_wdata != 32'h0) && (|eff_wstrb))
+                    f_saw_key_wr <= 1'b1;
+            end
+            if (aw_fire && !w_fire && !w_latched_q) f_aw_only <= 1'b1;
+            if (w_fire && !aw_fire && !aw_latched_q) f_w_only  <= 1'b1;
+            if (bvalid_q && s_axi_bready) begin
+                f_aw_only <= 1'b0;
+                f_w_only  <= 1'b0;
+            end
+            if (s_axi_bvalid && !s_axi_bready) begin
+                if (f_b_stall != 2'd3) f_b_stall <= f_b_stall + 2'd1;
+            end else f_b_stall <= 2'd0;
+            if (s_axi_rvalid && !s_axi_rready) begin
+                if (f_r_stall != 2'd3) f_r_stall <= f_r_stall + 2'd1;
+            end else f_r_stall <= 2'd0;
+
+            if (f_past_valid_axi && $past(aresetn)) begin
+                // Standard AXI4-Lite master input assumptions
+                if ($past(s_axi_awvalid) && !$past(s_axi_awready)) begin
+                    assume(s_axi_awvalid);
+                    assume(s_axi_awaddr == $past(s_axi_awaddr));
+                    assume(s_axi_awprot == $past(s_axi_awprot));
+                end
+                if ($past(s_axi_wvalid) && !$past(s_axi_wready)) begin
+                    assume(s_axi_wvalid);
+                    assume(s_axi_wdata == $past(s_axi_wdata));
+                    assume(s_axi_wstrb == $past(s_axi_wstrb));
+                end
+                if ($past(s_axi_arvalid) && !$past(s_axi_arready)) begin
+                    assume(s_axi_arvalid);
+                    assume(s_axi_araddr == $past(s_axi_araddr));
+                    assume(s_axi_arprot == $past(s_axi_arprot));
+                end
+
+                // Slave B/R stability assertions
+                if ($past(s_axi_bvalid) && !$past(s_axi_bready)) begin
+                    assert(s_axi_bvalid);
+                    assert(s_axi_bresp == $past(s_axi_bresp));
+                end
+                if ($past(s_axi_rvalid) && !$past(s_axi_rready)) begin
+                    assert(s_axi_rvalid);
+                    assert(s_axi_rdata == $past(s_axi_rdata));
+                    assert(s_axi_rresp == $past(s_axi_rresp));
+                end
+
+                // Write response decode check
+                if ($past(wr_commit)) begin
+                    assert(s_axi_bvalid);
+                    assert(s_axi_bresp == ($past(wr_addr_ok) ? AXI_RESP_OKAY : AXI_RESP_SLVERR));
+                end
+
+                // Read response decode, WO KEY/DIN (rdata==0 unconditionally), and DOUT gating
+                if ($past(ar_fire)) begin
+                    assert(s_axi_rvalid);
+                    assert(s_axi_rresp == ($past(rd_addr_ok) ? AXI_RESP_OKAY : AXI_RESP_SLVERR));
+                    if (!$past(rd_addr_ok)) begin
+                        assert(s_axi_rdata == 32'h0);
+                    end else if ($past(rd_off) <= 8'h2C) begin
+                        assert(s_axi_rdata == 32'h0);
+                    end else if ($past(rd_off) >= 8'h30 && $past(rd_off) <= 8'h3C && !$past(dout_readable)) begin
+                        assert(s_axi_rdata == 32'h0);
+                    end
+                end
+
+                // 1-Cycle Synchronous Zeroization of 100% of AXI secret & parity registers
+                if ($past(core_zeroize_en)) begin
+                    assert(key_regs[0] == 32'h0 && key_regs[1] == 32'h0 && key_regs[2] == 32'h0 && key_regs[3] == 32'h0);
+                    assert(key_regs[4] == 32'h0 && key_regs[5] == 32'h0 && key_regs[6] == 32'h0 && key_regs[7] == 32'h0);
+                    assert(key_parity_regs[0] == 4'h0 && key_parity_regs[1] == 4'h0 && key_parity_regs[2] == 4'h0 && key_parity_regs[3] == 4'h0);
+                    assert(key_parity_regs[4] == 4'h0 && key_parity_regs[5] == 4'h0 && key_parity_regs[6] == 4'h0 && key_parity_regs[7] == 4'h0);
+                    assert(din_regs[0] == 32'h0 && din_regs[1] == 32'h0 && din_regs[2] == 32'h0 && din_regs[3] == 32'h0);
+                    assert(din_parity_regs[0] == 4'h0 && din_parity_regs[1] == 4'h0 && din_parity_regs[2] == 4'h0 && din_parity_regs[3] == 4'h0);
+                    assert(dout_regs[0] == 32'h0 && dout_regs[1] == 32'h0 && dout_regs[2] == 32'h0 && dout_regs[3] == 32'h0);
+                    assert(dout_parity_regs[0] == 4'h0 && dout_parity_regs[1] == 4'h0 && dout_parity_regs[2] == 4'h0 && dout_parity_regs[3] == 4'h0);
+                    assert(dout_valid_buf_q == 1'b0);
+                end
+
+                // Non-vacuous reachability covers
+                cover(f_aw_only && bvalid_q && s_axi_bresp == AXI_RESP_OKAY);
+                cover(f_w_only  && bvalid_q && s_axi_bresp == AXI_RESP_OKAY);
+                cover(f_saw_key_wr && $past(ar_fire) && ($past(rd_off) <= 8'h1C) && s_axi_rvalid && s_axi_rdata == 32'h0);
+                cover($past(core_zeroize_en && (key_regs[0] != 32'h0 || din_regs[0] != 32'h0)) && core_zeroized && !core_fault_alert);
+                cover($past(ar_fire) && !$past(rd_addr_ok) && s_axi_rresp == AXI_RESP_SLVERR);
+                cover(f_b_stall >= 2'd2);
+                cover(f_r_stall >= 2'd2);
+            end
+        end
+    end
+`endif
 
 endmodule

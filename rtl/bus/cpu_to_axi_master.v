@@ -149,6 +149,30 @@ module cpu_to_axi_master #(
 
     wire _unused_resp = &{1'b0, m_axi_bresp, m_axi_rresp};
 
+`ifdef FORMAL
+    always @(*) begin
+        if (rst_n) begin
+            // Inductive FSM-output invariants for k-induction proof
+            if (state_q == M_IDLE) begin
+                assert(!m_axi_awvalid && !m_axi_wvalid && !m_axi_arvalid);
+                assert(!m_axi_bready && !m_axi_rready && !mem_ready);
+            end else if (state_q == M_WR_ACTIVE) begin
+                assert(!m_axi_arvalid && !m_axi_rready && !mem_ready);
+                assert(m_axi_bready);
+                assert(m_axi_awvalid == !aw_done_q);
+                assert(m_axi_wvalid  == !w_done_q);
+            end else if (state_q == M_RD_ACTIVE) begin
+                assert(!m_axi_awvalid && !m_axi_wvalid && !m_axi_bready && !mem_ready);
+                assert(m_axi_rready);
+                assert(m_axi_arvalid == !ar_done_q);
+            end else if (state_q == M_COMPLETE) begin
+                assert(!m_axi_awvalid && !m_axi_wvalid && !m_axi_arvalid);
+                assert(!m_axi_bready && !m_axi_rready && mem_ready);
+            end
+        end
+    end
+`endif
+
 `ifndef SYNTHESIS
     cpu_to_axi_master_sva #(
         .C_M_AXI_ADDR_WIDTH (C_M_AXI_ADDR_WIDTH),

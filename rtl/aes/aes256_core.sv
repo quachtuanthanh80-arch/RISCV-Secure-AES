@@ -124,6 +124,7 @@ module aes256_core #(
     logic [3:0]   fault_count_q;
 
     // Self-Test Latch Flags
+    logic         st_active_q;
     logic         st_par1_ok_q;
     logic         st_par2_ok_q;
     logic         st_fsm_ok_q;
@@ -143,12 +144,12 @@ module aes256_core #(
     assign fi_latent_mask = 1'b0;
 `endif
 
-    // Self-Test Injection Controls
+    // Self-Test Injection Controls (strictly gated by st_active_q)
     logic st_inj_par1, st_inj_par2, st_inj_fsm, st_inj_rcnt;
-    assign st_inj_par1       = (fsm_state_q == ST_ST_PAR1);
-    assign st_inj_par2       = (fsm_state_q == ST_ST_PAR2);
-    assign st_inj_fsm        = (fsm_state_q == ST_ST_FSM);
-    assign st_inj_rcnt       = (fsm_state_q == ST_ST_RCNT);
+    assign st_inj_par1       = st_active_q && (fsm_state_q == ST_ST_PAR1);
+    assign st_inj_par2       = st_active_q && (fsm_state_q == ST_ST_PAR2);
+    assign st_inj_fsm        = st_active_q && (fsm_state_q == ST_ST_FSM);
+    assign st_inj_rcnt       = st_active_q && (fsm_state_q == ST_ST_RCNT);
     assign st_inj_axi_dout_o = st_inj_par2 && (CFG_MODE != 0);
 
     // -------------------------------------------------------------------------
@@ -185,14 +186,26 @@ module aes256_core #(
         end
     endgenerate
 
+    // Optional Verilator Fault-Injection Masks (absent in synthesis and default sim)
+`ifdef VERILATOR_FI
+    logic [127:0] fi_sbox_xor = 128'h0;
+    logic [127:0] fi_sbox_sa0 = 128'h0;
+    logic [127:0] fi_sbox_sa1 = 128'h0;
+    logic [127:0] sb_out_eff;
+    assign sb_out_eff = ((sb_out ^ fi_sbox_xor) & ~fi_sbox_sa0) | fi_sbox_sa1;
+`else
+    logic [127:0] sb_out_eff;
+    assign sb_out_eff = sb_out;
+`endif
+
     // ShiftRows permutation: S_sr[r, c] = S_sb[r, (c + r) % 4]
     logic [127:0] sr_out;
     logic [15:0]  sr_p_out;
     assign sr_out = {
-        sb_out[127:120], sb_out[ 87: 80], sb_out[ 47: 40], sb_out[  7:  0],
-        sb_out[ 95: 88], sb_out[ 55: 48], sb_out[ 15:  8], sb_out[103: 96],
-        sb_out[ 63: 56], sb_out[ 23: 16], sb_out[111:104], sb_out[ 71: 64],
-        sb_out[ 31: 24], sb_out[119:112], sb_out[ 79: 72], sb_out[ 39: 32]
+        sb_out_eff[127:120], sb_out_eff[ 87: 80], sb_out_eff[ 47: 40], sb_out_eff[  7:  0],
+        sb_out_eff[ 95: 88], sb_out_eff[ 55: 48], sb_out_eff[ 15:  8], sb_out_eff[103: 96],
+        sb_out_eff[ 63: 56], sb_out_eff[ 23: 16], sb_out_eff[111:104], sb_out_eff[ 71: 64],
+        sb_out_eff[ 31: 24], sb_out_eff[119:112], sb_out_eff[ 79: 72], sb_out_eff[ 39: 32]
     };
     assign sr_p_out = {
         sb_p_out[15], sb_p_out[10], sb_p_out[ 5], sb_p_out[ 0],
@@ -213,6 +226,17 @@ module aes256_core #(
         .parity_out (mc_p_out)
     );
 
+`ifdef VERILATOR_FI
+    logic [127:0] fi_mc_xor = 128'h0;
+    logic [127:0] fi_mc_sa0 = 128'h0;
+    logic [127:0] fi_mc_sa1 = 128'h0;
+    logic [127:0] mc_out_eff;
+    assign mc_out_eff = ((mc_out ^ fi_mc_xor) & ~fi_mc_sa0) | fi_mc_sa1;
+`else
+    logic [127:0] mc_out_eff;
+    assign mc_out_eff = mc_out;
+`endif
+
     // AddRoundKey
     logic [127:0] rk_cur;
     logic [15:0]  rk_p_cur;
@@ -221,7 +245,7 @@ module aes256_core #(
 
     logic [127:0] round_next_state, final_next_state;
     logic [15:0]  round_next_p, final_next_p;
-    assign round_next_state = mc_out ^ rk_cur;
+    assign round_next_state = mc_out_eff ^ rk_cur;
     assign round_next_p     = mc_p_out ^ rk_p_cur;
     assign final_next_state = sr_out ^ rk_cur;
     assign final_next_p     = sr_p_out ^ rk_p_cur;
@@ -239,6 +263,17 @@ module aes256_core #(
         .ks_out       (ks_next),
         .ks_p_out     (ks_p_next)
     );
+
+`ifdef VERILATOR_FI
+    logic [255:0] fi_ks_xor = 256'h0;
+    logic [255:0] fi_ks_sa0 = 256'h0;
+    logic [255:0] fi_ks_sa1 = 256'h0;
+    logic [255:0] ks_next_eff;
+    assign ks_next_eff = ((ks_next ^ fi_ks_xor) & ~fi_ks_sa0) | fi_ks_sa1;
+`else
+    logic [255:0] ks_next_eff;
+    assign ks_next_eff = ks_next;
+`endif
 
     // Forward declaration of runtime fault signal for DMR clear on retry
     logic any_runtime_fault;
@@ -335,10 +370,26 @@ module aes256_core #(
             assign state_b_chk   = state_b_reg ^ ((st_inj_par1 || fi_par_inj) ? 128'h1 : 128'h0);
             assign ks_b_chk      = ks_b_reg    ^ (st_inj_par1 ? 256'h1 : 256'h0);
             assign dout_b_chk    = dout_b_reg  ^ ((st_inj_par1 || st_inj_par2) ? 128'h1 : 128'h0);
+`ifdef VERILATOR_FI
+            logic fi_dmr_err_state_sa0 = 1'b0, fi_dmr_err_state_sa1 = 1'b0;
+            logic fi_dmr_err_ks_sa0    = 1'b0, fi_dmr_err_ks_sa1    = 1'b0;
+            logic fi_dmr_err_dout_sa0  = 1'b0, fi_dmr_err_dout_sa1  = 1'b0;
+            logic fi_dmr_fault_sa0     = 1'b0, fi_dmr_fault_sa1     = 1'b0;
+            logic dmr_err_state_raw, dmr_err_ks_raw, dmr_err_dout_raw, dmr_fault_comb;
+            assign dmr_err_state_raw = !fi_latent_mask && (state_reg != state_b_chk);
+            assign dmr_err_ks_raw    = !fi_latent_mask && (ks_reg    != ks_b_chk);
+            assign dmr_err_dout_raw  = !fi_latent_mask && (dout_reg  != dout_b_chk);
+            assign dmr_err_state     = (dmr_err_state_raw & ~fi_dmr_err_state_sa0) | fi_dmr_err_state_sa1;
+            assign dmr_err_ks        = (dmr_err_ks_raw    & ~fi_dmr_err_ks_sa0)    | fi_dmr_err_ks_sa1;
+            assign dmr_err_dout      = (dmr_err_dout_raw  & ~fi_dmr_err_dout_sa0)  | fi_dmr_err_dout_sa1;
+            assign dmr_fault_comb    = dmr_err_state || dmr_err_ks || dmr_err_dout;
+            assign dmr_fault_raw     = (dmr_fault_comb & ~fi_dmr_fault_sa0) | fi_dmr_fault_sa1;
+`else
             assign dmr_err_state = !fi_latent_mask && (state_reg != state_b_chk);
             assign dmr_err_ks    = !fi_latent_mask && (ks_reg    != ks_b_chk);
             assign dmr_err_dout  = !fi_latent_mask && (dout_reg  != dout_b_chk);
             assign dmr_fault_raw = dmr_err_state || dmr_err_ks || dmr_err_dout;
+`endif
         end else begin : gen_no_dmr
             assign state_b_reg   = 128'h0;
             assign ks_b_reg      = 256'h0;
@@ -374,6 +425,28 @@ module aes256_core #(
             assign key_chk   = key_in        ^ (st_inj_par1 ? 256'h1 : 256'h0);
             assign dout_chk  = dout_reg      ^ (st_inj_par2 ? 128'h1 : 128'h0);
 
+`ifdef VERILATOR_FI
+            logic fi_par_err_state_sa0 = 1'b0, fi_par_err_state_sa1 = 1'b0;
+            logic fi_par_err_ks_sa0    = 1'b0, fi_par_err_ks_sa1    = 1'b0;
+            logic fi_par_err_din_sa0   = 1'b0, fi_par_err_din_sa1   = 1'b0;
+            logic fi_par_err_key_sa0   = 1'b0, fi_par_err_key_sa1   = 1'b0;
+            logic fi_par_err_dout_sa0  = 1'b0, fi_par_err_dout_sa1  = 1'b0;
+            logic fi_parity_fault_sa0  = 1'b0, fi_parity_fault_sa1  = 1'b0;
+            logic par_err_state_raw, par_err_ks_raw, par_err_din_raw, par_err_key_raw, par_err_dout_raw, par_fault_comb;
+            assign par_err_state_raw = !fi_latent_mask && (calc_p16(state_chk) != state_p_reg);
+            assign par_err_ks_raw    = !fi_latent_mask && (calc_p32(ks_chk)    != ks_p_reg);
+            assign par_err_din_raw   = !fi_latent_mask && (calc_p16(din_chk)   != din_p_in);
+            assign par_err_key_raw   = !fi_latent_mask && (calc_p32(key_chk)   != key_p_in);
+            assign par_err_dout_raw  = !fi_latent_mask && (calc_p16(dout_chk)  != dout_p_reg);
+            assign par_err_state     = (par_err_state_raw & ~fi_par_err_state_sa0) | fi_par_err_state_sa1;
+            assign par_err_ks        = (par_err_ks_raw    & ~fi_par_err_ks_sa0)    | fi_par_err_ks_sa1;
+            assign par_err_din       = (par_err_din_raw   & ~fi_par_err_din_sa0)   | fi_par_err_din_sa1;
+            assign par_err_key       = (par_err_key_raw   & ~fi_par_err_key_sa0)   | fi_par_err_key_sa1;
+            assign par_err_in        = par_err_din || par_err_key;
+            assign par_err_dout      = (par_err_dout_raw  & ~fi_par_err_dout_sa0)  | fi_par_err_dout_sa1;
+            assign par_fault_comb    = par_err_state || par_err_ks || par_err_in || par_err_dout;
+            assign parity_fault_raw  = (par_fault_comb & ~fi_parity_fault_sa0) | fi_parity_fault_sa1;
+`else
             assign par_err_state = !fi_latent_mask && (calc_p16(state_chk) != state_p_reg);
             assign par_err_ks    = !fi_latent_mask && (calc_p32(ks_chk)    != ks_p_reg);
             assign par_err_din   = !fi_latent_mask && (calc_p16(din_chk)   != din_p_in);
@@ -382,6 +455,34 @@ module aes256_core #(
             assign par_err_dout  = !fi_latent_mask && (calc_p16(dout_chk)  != dout_p_reg);
 
             assign parity_fault_raw = par_err_state || par_err_ks || par_err_in || par_err_dout;
+`endif
+        end else if (CFG_MODE == 2) begin : gen_in_parity_chk
+            // key/din registers sit upstream of both lockstep cores, so a fault there is
+            // common-mode and invisible to the DMR comparator; byte parity covers them.
+            logic [127:0] din_chk;
+            logic [255:0] key_chk;
+            assign din_chk = din_in ^ (st_inj_par1 ? 128'h1 : 128'h0);
+            assign key_chk = key_in ^ (st_inj_par1 ? 256'h1 : 256'h0);
+
+`ifdef VERILATOR_FI
+            logic fi_par_err_din_sa0  = 1'b0, fi_par_err_din_sa1  = 1'b0;
+            logic fi_par_err_key_sa0  = 1'b0, fi_par_err_key_sa1  = 1'b0;
+            logic par_err_din_raw, par_err_key_raw;
+            assign par_err_din_raw = !fi_latent_mask && (calc_p16(din_chk) != din_p_in);
+            assign par_err_key_raw = !fi_latent_mask && (calc_p32(key_chk) != key_p_in);
+            assign par_err_din     = (par_err_din_raw & ~fi_par_err_din_sa0) | fi_par_err_din_sa1;
+            assign par_err_key     = (par_err_key_raw & ~fi_par_err_key_sa0) | fi_par_err_key_sa1;
+`else
+            assign par_err_din = !fi_latent_mask && (calc_p16(din_chk) != din_p_in);
+            assign par_err_key = !fi_latent_mask && (calc_p32(key_chk) != key_p_in);
+`endif
+            assign par_err_in       = par_err_din || par_err_key;
+            assign par_err_state    = 1'b0;
+            assign par_err_ks       = 1'b0;
+            assign par_err_dout     = 1'b0;
+            assign parity_fault_raw = par_err_in;
+            wire _unused_pin2 = &{1'b0, state_p_reg, ks_p_reg, dout_p_reg,
+                                  sr_p_out, mc_p_out, round_next_p, final_next_p, ks_p_next};
         end else begin : gen_no_parity_chk
             assign par_err_state    = 1'b0;
             assign par_err_ks       = 1'b0;
@@ -400,11 +501,35 @@ module aes256_core #(
             assign fsm_state_n_chk = fsm_state_n_q ^ (st_inj_fsm  ? 4'hF : (fi_fsm_inj ? 4'h1 : 4'h0));
             assign round_cnt_n_chk = round_cnt_n_q ^ (st_inj_rcnt ? 4'hF : 4'h0);
 
+`ifdef VERILATOR_FI
+            logic [3:0] fi_fsm_xor_sa0 = 4'h0, fi_fsm_xor_sa1 = 4'h0;
+            logic [3:0] fi_rcnt_xor_sa0 = 4'h0, fi_rcnt_xor_sa1 = 4'h0;
+            logic fi_fsm_state_err_sa0 = 1'b0, fi_fsm_state_err_sa1 = 1'b0;
+            logic fi_rcnt_err_sa0      = 1'b0, fi_rcnt_err_sa1      = 1'b0;
+            logic fi_fsm_inj_match_sa0 = 1'b0, fi_fsm_inj_match_sa1 = 1'b0;
+            logic fi_rcnt_inj_match_sa0= 1'b0, fi_rcnt_inj_match_sa1= 1'b0;
+            logic fi_fsm_fault_sa0     = 1'b0, fi_fsm_fault_sa1     = 1'b0;
+            logic [3:0] fsm_xor_eff, rcnt_xor_eff;
+            logic fsm_err_comb, rcnt_err_comb, fsm_inj_comb, rcnt_inj_comb, fsm_fault_comb;
+            assign fsm_xor_eff       = ((fsm_state_q ^ fsm_state_n_chk) & ~fi_fsm_xor_sa0)  | fi_fsm_xor_sa1;
+            assign rcnt_xor_eff      = ((round_cnt_q ^ round_cnt_n_chk) & ~fi_rcnt_xor_sa0) | fi_rcnt_xor_sa1;
+            assign fsm_err_comb      = !fi_latent_mask && (fsm_xor_eff != 4'hF);
+            assign rcnt_err_comb     = !fi_latent_mask && (rcnt_xor_eff != 4'hF);
+            assign fsm_state_err_raw = (fsm_err_comb  & ~fi_fsm_state_err_sa0) | fi_fsm_state_err_sa1;
+            assign rcnt_err_raw      = (rcnt_err_comb & ~fi_rcnt_err_sa0)      | fi_rcnt_err_sa1;
+            assign fsm_fault_comb    = fsm_state_err_raw || rcnt_err_raw;
+            assign fsm_fault_raw     = (fsm_fault_comb & ~fi_fsm_fault_sa0) | fi_fsm_fault_sa1;
+            assign fsm_inj_comb      = !fi_latent_mask && (fsm_xor_eff == 4'h0) && fsm_state_err_raw;
+            assign rcnt_inj_comb     = !fi_latent_mask && (rcnt_xor_eff == 4'h0) && rcnt_err_raw;
+            assign fsm_inj_match     = (fsm_inj_comb  & ~fi_fsm_inj_match_sa0)  | fi_fsm_inj_match_sa1;
+            assign rcnt_inj_match    = (rcnt_inj_comb & ~fi_rcnt_inj_match_sa0) | fi_rcnt_inj_match_sa1;
+`else
             assign fsm_state_err_raw = !fi_latent_mask && ((fsm_state_q ^ fsm_state_n_chk) != 4'hF);
             assign rcnt_err_raw      = !fi_latent_mask && ((round_cnt_q ^ round_cnt_n_chk) != 4'hF);
             assign fsm_fault_raw     = fsm_state_err_raw || rcnt_err_raw;
             assign fsm_inj_match     = !fi_latent_mask && ((fsm_state_q ^ fsm_state_n_chk) == 4'h0) && fsm_state_err_raw;
             assign rcnt_inj_match    = !fi_latent_mask && ((round_cnt_q ^ round_cnt_n_chk) == 4'h0) && rcnt_err_raw;
+`endif
         end else begin : gen_no_dr_chk
             assign fsm_state_err_raw = 1'b0;
             assign rcnt_err_raw      = 1'b0;
@@ -413,6 +538,8 @@ module aes256_core #(
             assign rcnt_inj_match    = 1'b0;
             wire _unused_dr = &{1'b0, fsm_state_n_q, round_cnt_n_q,
                                 fsm_state_err_raw, rcnt_err_raw,
+                                st_active_q, legit_st_state, unauth_st_entry,
+                                st_fsm_test_cyc, st_rcnt_test_cyc,
                                 st_inj_par1, st_inj_par2, st_inj_fsm, st_inj_rcnt,
                                 fi_par_inj, fi_fsm_inj, fi_latent_mask,
                                 retry_en_i, key_reloaded_i, self_test_start_i};
@@ -422,24 +549,37 @@ module aes256_core #(
     // -------------------------------------------------------------------------
     // Hybrid Safety + Security Fault Evaluation
     // -------------------------------------------------------------------------
-    logic in_st_states, in_init_state, in_round_states, in_idle_done;
-    assign in_st_states    = (fsm_state_q >= ST_ST_PAR1) && (fsm_state_q <= ST_ST_EVAL);
-    assign in_init_state   = (fsm_state_q == ST_INIT);
-    assign in_round_states = (fsm_state_q == ST_ROUND) || (fsm_state_q == ST_FINAL) || (fsm_state_q == ST_DONE);
-    assign in_idle_done    = (fsm_state_q == ST_IDLE) && done_q;
+    logic in_st_states, legit_st_state, unauth_st_entry;
+    logic st_fsm_test_cyc, st_rcnt_test_cyc;
+    logic in_init_state, in_round_states, in_idle_done;
+    assign in_st_states     = (fsm_state_q >= ST_ST_PAR1) && (fsm_state_q <= ST_ST_EVAL);
+    assign legit_st_state   = st_active_q && in_st_states;
+    assign unauth_st_entry  = !st_active_q && in_st_states;
+    assign st_fsm_test_cyc  = st_active_q && (fsm_state_q == ST_ST_FSM);
+    assign st_rcnt_test_cyc = st_active_q && (fsm_state_q == ST_ST_RCNT);
+    assign in_init_state    = (fsm_state_q == ST_INIT);
+    assign in_round_states  = (fsm_state_q == ST_ROUND) || (fsm_state_q == ST_FINAL) || (fsm_state_q == ST_DONE);
+    assign in_idle_done     = (fsm_state_q == ST_IDLE) && done_q;
 
     logic datapath_fault_active;
-    assign datapath_fault_active = (CFG_MODE != 0) && !fault_alert_q && !in_st_states && (
+    assign datapath_fault_active = (CFG_MODE != 0) && !fault_alert_q && !legit_st_state && (
         (in_init_state   && par_err_in) ||
         (in_round_states && (parity_fault_raw || dmr_fault_raw)) ||
         (in_idle_done    && (par_err_in || par_err_dout || dmr_err_dout))
     );
 
+    // Mask only the single comparator being tested on its exact self-test cycle;
+    // any unauthorized jump into ST_ST_* triggers an immediate control fault.
     logic control_fault_active;
-    assign control_fault_active = (CFG_MODE != 0) && !fault_alert_q && !in_st_states && fsm_fault_raw;
+    assign control_fault_active = (CFG_MODE != 0) && !fault_alert_q && (
+        unauth_st_entry ||
+        (!st_fsm_test_cyc && !st_rcnt_test_cyc && fsm_fault_raw) ||
+        (st_fsm_test_cyc  && rcnt_err_raw) ||
+        (st_rcnt_test_cyc && fsm_state_err_raw)
+    );
 
     logic ext_fault_active;
-    assign ext_fault_active = (CFG_MODE != 0) && !fault_alert_q && !in_st_states && ext_fault_i;
+    assign ext_fault_active = (CFG_MODE != 0) && !fault_alert_q && !legit_st_state && ext_fault_i;
 
     assign any_runtime_fault = datapath_fault_active || control_fault_active || ext_fault_active;
 
@@ -447,7 +587,7 @@ module aes256_core #(
     assign fault_escalate = any_runtime_fault && (!retry_en_i || retry_active_q || session_retry_used_q);
 
     logic st_eval_fail;
-    assign st_eval_fail = (CFG_MODE != 0) && (fsm_state_q == ST_ST_EVAL) &&
+    assign st_eval_fail = (CFG_MODE != 0) && st_active_q && (fsm_state_q == ST_ST_EVAL) &&
                           !(st_par1_ok_q && st_par2_ok_q && st_fsm_ok_q && st_rcnt_ok_q);
 
     assign zeroize_en_o = sw_zeroize_i || fault_escalate || st_eval_fail;
@@ -543,6 +683,7 @@ module aes256_core #(
             fsm_fault_flag_q     <= 1'b0;
             dmr_fault_flag_q     <= 1'b0;
             fault_count_q        <= 4'd0;
+            st_active_q          <= 1'b0;
             st_par1_ok_q         <= 1'b0;
             st_par2_ok_q         <= 1'b0;
             st_fsm_ok_q          <= 1'b0;
@@ -564,6 +705,7 @@ module aes256_core #(
                 busy_q         <= 1'b0;
                 done_q         <= 1'b0;
                 retry_active_q <= 1'b0;
+                st_active_q    <= 1'b0;
                 zeroized_q     <= 1'b1;
 
                 if (fault_escalate) begin
@@ -590,6 +732,7 @@ module aes256_core #(
                 retry_active_q       <= 1'b1;
                 retry_occurred_q     <= 1'b1;
                 session_retry_used_q <= 1'b1;
+                st_active_q          <= 1'b0;
                 busy_q               <= 1'b1;
                 done_q               <= 1'b0;
                 if (fault_count_q != 4'hF) begin
@@ -614,6 +757,7 @@ module aes256_core #(
                             busy_q           <= 1'b1;
                             done_q           <= 1'b0;
                             self_test_pass_q <= 1'b0;
+                            st_active_q      <= 1'b1;
                             st_par1_ok_q     <= 1'b0;
                             st_par2_ok_q     <= 1'b0;
                             st_fsm_ok_q      <= 1'b0;
@@ -636,7 +780,7 @@ module aes256_core #(
                     ST_ROUND: begin
                         state_reg   <= round_next_state;
                         state_p_reg <= (CFG_MODE == 1) ? round_next_p : 16'h0;
-                        ks_reg      <= ks_next;
+                        ks_reg      <= ks_next_eff;
                         ks_p_reg    <= (CFG_MODE == 1) ? ks_p_next : 32'h0;
                     end
 
@@ -653,9 +797,12 @@ module aes256_core #(
 
                     ST_ST_PAR1: begin
                         if (CFG_MODE == 1) begin
-                            st_par1_ok_q <= par_err_state && par_err_ks && par_err_din && par_err_key;
+                            st_par1_ok_q <= par_err_state && par_err_ks && par_err_din && par_err_key &&
+                                            parity_fault_raw && !fsm_inj_match && !rcnt_inj_match;
                         end else if (CFG_MODE == 2) begin
-                            st_par1_ok_q <= dmr_err_state && dmr_err_ks && dmr_err_dout;
+                            st_par1_ok_q <= dmr_err_state && dmr_err_ks && dmr_err_dout &&
+                                            par_err_din && par_err_key && parity_fault_raw &&
+                                            dmr_fault_raw && !fsm_inj_match && !rcnt_inj_match;
                         end
                     end
 
@@ -668,15 +815,16 @@ module aes256_core #(
                     end
 
                     ST_ST_FSM: begin
-                        st_fsm_ok_q <= fsm_inj_match;
+                        st_fsm_ok_q <= fsm_inj_match && fsm_fault_raw;
                     end
 
                     ST_ST_RCNT: begin
-                        st_rcnt_ok_q <= rcnt_inj_match;
+                        st_rcnt_ok_q <= rcnt_inj_match && fsm_fault_raw;
                     end
 
                     ST_ST_EVAL: begin
                         self_test_pass_q <= 1'b1;
+                        st_active_q      <= 1'b0;
                         busy_q           <= 1'b0;
                         done_q           <= 1'b0;
                     end
@@ -708,5 +856,122 @@ module aes256_core #(
     assign fsm_fault_flag_o    = fsm_fault_flag_q;
     assign dmr_fault_flag_o    = dmr_fault_flag_q;
     assign fault_count_o       = fault_count_q;
+
+`ifdef FORMAL
+    reg f_past_valid = 1'b0;
+    reg f_enc_active = 1'b0;
+    reg [4:0] f_enc_cnt = 5'd0;
+    reg f_fault_free_run = 1'b0;
+
+    wire f_in_par_ok = (CFG_MODE == 0) || ((key_p_in == calc_p32(key_in)) && (din_p_in == calc_p16(din_in)));
+    wire f_start_fire = (fsm_state_q == ST_IDLE) && start_i && !fault_alert_q && !sw_zeroize_i;
+
+    always @(*) begin
+        if (!f_past_valid) assume(!rst_n);
+        if (!rst_n) begin
+            assert(dout_o == 128'h0);
+        end
+        // Output gating must always hold unconditionally
+        if (busy_o || retry_active_o || fault_alert_o || zeroized_o || !done_o) begin
+            assert(dout_o == 128'h0);
+        end
+        // Dual-rail control invariants & self-test active invariant
+        if (f_past_valid && rst_n) begin
+            assert((fsm_state_q ^ fsm_state_n_q) == 4'hF);
+            assert((round_cnt_q ^ round_cnt_n_q) == 4'hF);
+            assert(st_active_q == in_st_states);
+            assert(!(st_active_q && f_enc_active && f_fault_free_run));
+            assert(!f_enc_active || (f_enc_cnt >= 5'd1 && f_enc_cnt <= 5'd16));
+        end
+    end
+
+    always @(posedge clk) begin
+        f_past_valid <= 1'b1;
+
+        if (!rst_n) begin
+            f_enc_active     <= 1'b0;
+            f_enc_cnt        <= 5'd0;
+            f_fault_free_run <= 1'b0;
+        end else begin
+            // Track fault-free 16-cycle encryption window without blocking fault covers
+            if (zeroize_en_o || any_runtime_fault) begin
+                f_enc_active     <= 1'b0;
+                f_enc_cnt        <= 5'd0;
+                f_fault_free_run <= 1'b0;
+            end else if (f_start_fire) begin
+                f_enc_active     <= 1'b1;
+                f_enc_cnt        <= 5'd1;
+                f_fault_free_run <= f_in_par_ok && !ext_fault_i;
+            end else if (f_enc_active) begin
+                if (ext_fault_i || !f_in_par_ok) f_fault_free_run <= 1'b0;
+                if (f_enc_cnt == 5'd16) begin
+                    f_enc_active     <= 1'b0;
+                    f_enc_cnt        <= 5'd0;
+                    f_fault_free_run <= 1'b0;
+                end else begin
+                    f_enc_cnt <= f_enc_cnt + 5'd1;
+                end
+            end
+
+            // Constant 16-cycle latency assertions on every fault-free run
+            if (f_enc_active && f_fault_free_run) begin
+                assert(busy_o == 1'b1);
+                assert(done_o == 1'b0);
+                assert(!fault_alert_q);
+                assert(!retry_active_q);
+                assert(!st_active_q);
+                if (f_enc_cnt == 5'd1) begin
+                    assert(fsm_state_q == ST_INIT);
+                    assert(round_cnt_q == 4'd0);
+                end else if (f_enc_cnt >= 5'd2 && f_enc_cnt <= 5'd14) begin
+                    assert(fsm_state_q == ST_ROUND);
+                    assert({1'b0, round_cnt_q} == (f_enc_cnt - 5'd1));
+                end else if (f_enc_cnt == 5'd15) begin
+                    assert(fsm_state_q == ST_FINAL);
+                    assert(round_cnt_q == 4'd14);
+                end else if (f_enc_cnt == 5'd16) begin
+                    assert(fsm_state_q == ST_DONE);
+                    assert(round_cnt_q == 4'd0);
+                end
+            end
+
+            if (f_past_valid && $past(rst_n)) begin
+                // Exact completion at edge 16 -> 17
+                if ($past(f_enc_active && f_fault_free_run && f_enc_cnt == 5'd16) &&
+                    !$past(zeroize_en_o) && !$past(any_runtime_fault)) begin
+                    assert(done_o == 1'b1);
+                    assert(busy_o == 1'b0);
+                    assert(fsm_state_q == ST_IDLE);
+                end
+
+                // 1-cycle synchronous zeroization of 100% of core secret & parity FFs
+                if ($past(zeroize_en_o)) begin
+                    assert(state_reg   == 128'h0);
+                    assert(ks_reg      == 256'h0);
+                    assert(dout_reg    == 128'h0);
+                    assert(state_p_reg == 16'h0);
+                    assert(ks_p_reg    == 32'h0);
+                    assert(dout_p_reg  == 16'h0);
+                    if (CFG_MODE == 2) begin
+                        assert(state_b_reg == 128'h0);
+                        assert(ks_b_reg    == 256'h0);
+                        assert(dout_b_reg  == 128'h0);
+                    end
+                    assert(busy_o     == 1'b0);
+                    assert(done_o     == 1'b0);
+                    assert(dout_o     == 128'h0);
+                    assert(zeroized_o == 1'b1);
+                end
+
+                // Non-vacuous reachability covers
+                cover($past(f_enc_active && f_fault_free_run && f_enc_cnt == 5'd16) && done_o && !busy_o);
+                cover($past(zeroize_en_o && (state_reg != 128'h0 || ks_reg != 256'h0)) && zeroized_o);
+                if (CFG_MODE != 0) begin
+                    cover(self_test_pass_o && !fault_alert_o);
+                end
+            end
+        end
+    end
+`endif
 
 endmodule

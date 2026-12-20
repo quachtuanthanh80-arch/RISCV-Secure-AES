@@ -137,4 +137,17 @@ module dmem_axi #(
 
     wire _unused_prot = &{1'b0, s_axi_awprot, s_axi_arprot};
 
+`ifdef FORMAL
+    reg f_dmem_pv = 1'b0;
+    always @(posedge aclk) begin
+        f_dmem_pv <= 1'b1;
+        if (f_dmem_pv && aresetn && $past(aresetn)) begin
+            if ($past(wr_commit)) begin
+                assert(s_axi_bvalid);
+                assert(s_axi_bresp == ($past(wr_addr_ok) ? AXI_RESP_OKAY : AXI_RESP_SLVERR));
+            end
+        end
+    end
+`endif
+
 endmodule
