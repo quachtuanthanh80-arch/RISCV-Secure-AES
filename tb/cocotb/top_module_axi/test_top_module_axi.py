@@ -1,336 +1,181 @@
-"""
-Comprehensive System-Level Cocotb Testbench for top_module_axi (Full AXI4-Lite SoC).
-Tests:
-1. System Reset verification.
-2. Data Memory (RAM) Read/Write via CPU AXI Master & Crossbar.
-3. End-to-end Secure MAC execution via AXI4-Lite bus using standard RISC-V binary (mac_program.hex).
-4. Hardware Fault Injection on Secure MAC & IRQ triggering to CPU.
-"""
+# File: tb/cocotb/top_module_axi/test_top_module_axi.py
+# Chức năng: Test tích hợp SoC top_module_axi: CPU RV32I điều khiển dmem_axi và aes256_axi qua AXI4-Lite bằng micro-program.
 
 import cocotb
-from cocotb.triggers import RisingEdge, FallingEdge, Timer, ClockCycles
 from cocotb.clock import Clock
-from pathlib import Path
-import sys
+from cocotb.triggers import ClockCycles, RisingEdge
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
-_common_dir = str(Path(__file__).resolve().parent.parent / "common")
-if _common_dir not in sys.path:
-    sys.path.insert(0, _common_dir)
+AES_BASE = 0x8000_0000
+OFF_KEY, OFF_DIN, OFF_DOUT = 0x00, 0x20, 0x30
+OFF_CTRL, OFF_STATUS = 0x40, 0x44
+CTRL_START, CTRL_SW_ZEROIZE = 0x1, 0x4
+ST_DONE, ST_FAULT_ALERT, ST_ZEROIZED = 1 << 1, 1 << 3, 1 << 6
 
-from bfm_soc import wait_for_signal
+# NIST FIPS-197 Appendix C.3 (AES-256); ciphertext is recomputed below with an independent library.
+C3_KEY = bytes(range(32))
+C3_PT = bytes.fromhex("00112233445566778899aabbccddeeff")
 
 
-async def reset_dut(dut, cycles=5):
-    """Apply active-low reset to the SoC."""
+# RV32I encoders (subset used by the micro-programs)
+def _i(imm, rs1, f3, rd, op):
+    return ((imm & 0xFFF) << 20) | (rs1 << 15) | (f3 << 12) | (rd << 7) | op
+
+
+def _s(imm, rs2, rs1, f3=0x2):
+    imm &= 0xFFF
+    return ((imm >> 5) << 25) | (rs2 << 20) | (rs1 << 15) | (f3 << 12) | ((imm & 0x1F) << 7) | 0x23
+
+
+def _b(off, rs2, rs1, f3):
+    off &= 0x1FFF
+    return (((off >> 12) & 1) << 31) | (((off >> 5) & 0x3F) << 25) | (rs2 << 20) | (rs1 << 15) | \
+           (f3 << 12) | (((off >> 1) & 0xF) << 8) | (((off >> 11) & 1) << 7) | 0x63
+
+
+def lui(rd, imm20):
+    return ((imm20 & 0xFFFFF) << 12) | (rd << 7) | 0x37
+
+
+def addi(rd, rs1, imm):
+    return _i(imm, rs1, 0x0, rd, 0x13)
+
+
+def andi(rd, rs1, imm):
+    return _i(imm, rs1, 0x7, rd, 0x13)
+
+
+def lw(rd, off, rs1):
+    return _i(off, rs1, 0x2, rd, 0x03)
+
+
+def sw(rs2, off, rs1):
+    return _s(off, rs2, rs1)
+
+
+def beq(rs1, rs2, off):
+    return _b(off, rs2, rs1, 0x0)
+
+
+HALT = 0x0000006F  # jal x0, 0
+
+
+def li(rd, value):
+    """lui + addi pair loading a 32-bit constant (addi immediate is sign-extended)."""
+    value &= 0xFFFFFFFF
+    upper = ((value + 0x800) >> 12) & 0xFFFFF
+    lower = (value - (upper << 12)) & 0xFFF
+    return [lui(rd, upper), addi(rd, rd, lower if lower < 0x800 else lower - 0x1000)]
+
+
+def be_words(data: bytes):
+    return [int.from_bytes(data[i:i + 4], "big") for i in range(0, len(data), 4)]
+
+
+def golden_encrypt(key: bytes, pt: bytes) -> bytes:
+    enc = Cipher(algorithms.AES(key), modes.ECB()).encryptor()
+    return enc.update(pt) + enc.finalize()
+
+
+def prog_load_and_start(key: bytes, pt: bytes):
+    """x1 = AES base; write KEY0..7 and DIN0..3 big-endian, set START, poll STATUS.DONE."""
+    p = [lui(1, AES_BASE >> 12)]
+    for i, w in enumerate(be_words(key)):
+        p += li(2, w) + [sw(2, OFF_KEY + 4 * i, 1)]
+    for i, w in enumerate(be_words(pt)):
+        p += li(2, w) + [sw(2, OFF_DIN + 4 * i, 1)]
+    p += [addi(2, 0, CTRL_START), sw(2, OFF_CTRL, 1)]
+    p += [lw(3, OFF_STATUS, 1), andi(3, 3, ST_DONE), beq(3, 0, -8)]
+    return p
+
+
+async def start_soc(dut):
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    dut.test_mode.value = 0
     dut.rst_n.value = 0
-    for _ in range(cycles):
-        await RisingEdge(dut.clk)
+    await ClockCycles(dut.clk, 5)
+
+
+DONE_MARKER = 0x600DF00D
+MARKER_WORD = 1023  # last word of the 4 KB dmem (byte address 0xFFC)
+
+
+def prog_finish():
+    """Store DONE_MARKER at dmem 0xFFC, then park on jal x0,0."""
+    return li(5, DONE_MARKER) + [lui(6, 0x1), sw(5, -4, 6), HALT]
+
+
+async def run_program(dut, program, max_cycles=4000):
+    """Load IMEM, release reset, run until the program stores DONE_MARKER (bounded by max_cycles)."""
+    program = program + prog_finish()
+    for i in range(len(program) + 8):
+        dut.u_cpu.u_imem.RAM[i].value = program[i] if i < len(program) else 0x00000013
+    dut.u_dmem_axi.u_ram.RAM[MARKER_WORD].value = 0
+    dut.rst_n.value = 0
+    await ClockCycles(dut.clk, 3)
     dut.rst_n.value = 1
-    await RisingEdge(dut.clk)
+    for cyc in range(max_cycles):
+        await RisingEdge(dut.clk)
+        if int(dut.u_dmem_axi.u_ram.RAM[MARKER_WORD].value) == DONE_MARKER:
+            await ClockCycles(dut.clk, 4)
+            return cyc
+    raise AssertionError(f"program did not store DONE_MARKER within {max_cycles} cycles")
 
 
-def load_hex_into_imem(dut, hex_filepath):
-    """Load machine code instructions from a .hex file into imem.RAM."""
-    with open(hex_filepath, "r") as f:
-        lines = [line.strip() for line in f if line.strip() and not line.startswith("#") and not line.startswith("//")]
-
-    for i, hex_str in enumerate(lines):
-        val = int(hex_str, 16)
-        dut.u_cpu.u_imem.RAM[i].value = val
-
-    dut._log.info(f"Loaded {len(lines)} instructions into IMEM from {hex_filepath}")
+def reg(dut, idx):
+    return int(dut.u_cpu.u_regfile.registers[idx].value)
 
 
-# ==============================================================================
-# TEST 1: System Reset
-# ==============================================================================
 @cocotb.test()
 async def test_axi_soc_reset(dut):
-    """Verify reset state of AXI-Lite SoC top module."""
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    await reset_dut(dut)
+    """Reset state: irq low, PC at 0, AES core idle and not alerted."""
+    await start_soc(dut)
+    dut.rst_n.value = 1
+    await ClockCycles(dut.clk, 3)
+    assert int(dut.irq.value) == 0, "irq must be 0 after reset"
+    assert int(dut.u_cpu.PC_IF.value) in (0, 4, 8, 12), "CPU must fetch from the reset vector 0"
+    assert int(dut.u_aes256_axi.core_fault_alert.value) == 0, "FAULT_ALERT must be 0 after reset"
 
-    assert int(dut.irq.value) == 0, "IRQ should be 0 on reset"
-    assert int(dut.u_secure_mac_axi.u_secure_mac_core.fault_detected.value) == 0, "MAC fault_detected should be 0"
-    assert int(dut.u_cpu.PC_IF.value) == 0, "CPU PC should start at 0"
-    dut._log.info("PASS: System reset verified cleanly for top_module_axi")
 
-
-# ==============================================================================
-# TEST 2: Data Memory Read/Write via AXI Master & Crossbar
-# ==============================================================================
 @cocotb.test()
 async def test_axi_soc_dmem_read_write(dut):
-    """
-    Test CPU executing standard SW / LW instructions over AXI4-Lite bus:
-    Program:
-      0: ADDI x1, x0, 16     (address 16)
-      1: ADDI x2, x0, 1234   (data 1234)
-      2: SW   x2, 0(x1)      (RAM[16] = 1234 via AXI Write)
-      3: LW   x3, 0(x1)      (x3 = RAM[16] via AXI Read)
-      4: JAL  x0, 0          (halt)
-    """
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    await reset_dut(dut)
-
-    program = [
-        0x01000093,  # addi x1, x0, 16
-        0x4D200113,  # addi x2, x0, 1234
-        0x0020A023,  # sw   x2, 0(x1)
-        0x0000A183,  # lw   x3, 0(x1)
-        0x0000006F,  # jal  x0, 0
-    ]
-
-    for i, instr in enumerate(program):
-        dut.u_cpu.u_imem.RAM[i].value = instr
-
-    # Pulse reset so CPU starts executing from PC=0
-    dut.rst_n.value = 0
-    await ClockCycles(dut.clk, 2)
-    dut.rst_n.value = 1
-
-    # Run for 40 clock cycles to allow AXI handshakes to complete
-    await ClockCycles(dut.clk, 40)
-
-    # Check RAM content at word index (16 >> 2) = 4
-    ram_val = int(dut.u_dmem_axi.u_ram.RAM[4].value)
-    dut._log.info(f"RAM[4] = {ram_val} (Expected = 1234)")
-    assert ram_val == 1234, f"Expected RAM[4]=1234, got {ram_val}"
-
-    # Check register file x3 content
-    reg_val = int(dut.u_cpu.u_regfile.registers[3].value)
-    dut._log.info(f"Reg x3 = {reg_val} (Expected = 1234)")
-    assert reg_val == 1234, f"Expected x3=1234, got {reg_val}"
-
-    dut._log.info("PASS: AXI4-Lite Data Memory SW and LW operations verified successfully!")
+    """CPU SW/LW to dmem_axi through the crossbar (slave 0)."""
+    await start_soc(dut)
+    program = [addi(1, 0, 16), addi(2, 0, 1234), sw(2, 0, 1), lw(3, 0, 1)]
+    await run_program(dut, program)
+    assert int(dut.u_dmem_axi.u_ram.RAM[4].value) == 1234, "dmem word 4 must hold 1234"
+    assert reg(dut, 3) == 1234, "x3 must read back 1234"
 
 
-# ==============================================================================
-# TEST 3: End-to-End Secure MAC Acceleration via AXI4-Lite
-# ==============================================================================
 @cocotb.test()
-async def test_axi_soc_end_to_end_mac(dut):
-    """
-    Execute full mac_program.hex over AXI4-Lite:
-    - CPU issues AXI writes to 0x80000000 (A=10), 0x80000004 (B=5), 0x80000008 (C=100)
-    - Triggers AXI write to 0x8000000C (START=1)
-    - Polls AXI status register until done
-    - Reads AXI result (150)
-    - Stores 150 into AXI DMEM at address 0x00000040
-    - Reads back into register x10
-    """
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    await reset_dut(dut)
+async def test_axi_soc_aes_fips197_c3(dut):
+    """CPU loads FIPS-197 C.3 into aes256_axi, polls DONE, reads DOUT; KEY/DIN read back as 0."""
+    await start_soc(dut)
+    program = prog_load_and_start(C3_KEY, C3_PT)
+    program += [lw(10 + i, OFF_DOUT + 4 * i, 1) for i in range(4)]
+    program += [lw(14, OFF_KEY, 1), lw(15, OFF_DIN + 12, 1)]
+    cycles = await run_program(dut, program)
 
-    test_dir = Path(__file__).resolve().parent
-    root_dir = test_dir.parent.parent.parent
-    hex_path = root_dir / "sw" / "bin" / "mac_program.hex"
-
-    load_hex_into_imem(dut, hex_path)
-
-    # Re-apply reset to start execution from PC=0
-    dut.rst_n.value = 0
-    await ClockCycles(dut.clk, 2)
-    dut.rst_n.value = 1
-
-    # Run execution for 100 cycles (plenty of time for AXI transactions & polling)
-    await ClockCycles(dut.clk, 100)
-
-    # Check register x8 (MAC result from AXI)
-    x8_val = int(dut.u_cpu.u_regfile.registers[8].value)
-    dut._log.info(f"Register x8 (MAC Result) = {x8_val} (Expected = 150)")
-    assert x8_val == 150, f"Expected x8 (MAC result) = 150, got {x8_val}"
-
-    # Check RAM content at address 0x40 (word index 16)
-    ram_result = int(dut.u_dmem_axi.u_ram.RAM[16].value)
-    dut._log.info(f"RAM[16] at 0x40 = {ram_result} (Expected = 150)")
-    assert ram_result == 150, f"Expected RAM[16] = 150, got {ram_result}"
-
-    # Check register x10 (Read back from RAM)
-    x10_val = int(dut.u_cpu.u_regfile.registers[10].value)
-    dut._log.info(f"Register x10 = {x10_val} (Expected = 150)")
-    assert x10_val == 150, f"Expected x10 = 150, got {x10_val}"
-
-    # IRQ should remain 0 (no faults)
-    assert int(dut.irq.value) == 0, "IRQ should not be asserted in normal execution"
-    dut._log.info("PASS: End-to-end AXI SoC MAC Acceleration verified: 10 * 5 + 100 = 150!")
+    expected = be_words(golden_encrypt(C3_KEY, C3_PT))
+    got = [reg(dut, 10 + i) for i in range(4)]
+    dut._log.info(f"DOUT={[hex(w) for w in got]} expected={[hex(w) for w in expected]} cycles={cycles}")
+    assert got == expected, "ciphertext read by the CPU must match the independent golden model"
+    assert reg(dut, 14) == 0 and reg(dut, 15) == 0, "KEY0 and DIN3 are write-only and must read as 0"
 
 
-# ==============================================================================
-# TEST 4: Hardware Fault Injection & Interrupt (IRQ) Triggering in AXI SoC
-# ==============================================================================
 @cocotb.test()
-async def test_axi_soc_fault_injection(dut):
-    """
-    Test SEU fault injection into Secure MAC during program execution on AXI SoC.
-    Verify:
-    1. IRQ interrupt line transitions to 1.
-    2. CPU receives external interrupt flag.
-    3. State rollback protects the accumulator from silent corruption.
-    """
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    await reset_dut(dut)
+async def test_axi_soc_aes_sw_zeroize(dut):
+    """After a completed block, CTRL.SW_ZEROIZE clears the secrets: DOUT reads 0, ZEROIZED=1, FAULT_ALERT=0."""
+    await start_soc(dut)
+    program = prog_load_and_start(C3_KEY, C3_PT)
+    program += [addi(2, 0, CTRL_SW_ZEROIZE), sw(2, OFF_CTRL, 1)]
+    program += [lw(16, OFF_STATUS, 1), lw(17, OFF_DOUT, 1)]
+    await run_program(dut, program)
 
-    test_dir = Path(__file__).resolve().parent
-    root_dir = test_dir.parent.parent.parent
-    hex_path = root_dir / "sw" / "bin" / "mac_program.hex"
-
-    load_hex_into_imem(dut, hex_path)
-
-    dut.rst_n.value = 0
-    await ClockCycles(dut.clk, 2)
-    dut.rst_n.value = 1
-
-    # Wait until MAC starts computing (valid_d2 in secure_mac_core becomes 1, pipe_product latched)
-    await wait_for_signal(dut.u_secure_mac_axi.u_secure_mac_core.valid_d2, value=1, timeout_cycles=1000, clk=dut.clk)
-
-    # At this moment, pipe_product is latched into stage 2 and valid_d2 is 1
-    await Timer(1, unit="ns")
-    orig_val = int(dut.u_secure_mac_axi.u_secure_mac_core.pipe_product.value)
-    dut.u_secure_mac_axi.u_secure_mac_core.pipe_product.value = orig_val ^ (1 << 3)
-    dut._log.info(f"[FAULT INJECTION] Flipped bit 3 in pipe_product: 0x{orig_val:x} -> 0x{orig_val ^ (1 << 3):x}")
-
-    for c in range(6):
-        await RisingEdge(dut.clk)
-        dut._log.info(
-            f"[SoC Cycle {c}] d1={dut.u_secure_mac_axi.u_secure_mac_core.valid_d1.value} "
-            f"d2={dut.u_secure_mac_axi.u_secure_mac_core.valid_d2.value} "
-            f"disagree={dut.u_secure_mac_axi.u_secure_mac_core.disagreement.value} "
-            f"core_fault={dut.u_secure_mac_axi.u_secure_mac_core.fault_detected.value} "
-            f"sticky={dut.u_secure_mac_axi.status_fault_sticky.value} "
-            f"irq={dut.irq.value}"
-        )
-
-    assert int(dut.irq.value) == 1, "Expected IRQ asserted on top_module_axi upon hardware fault!"
-    dut._log.info("PASS: Hardware Fault Detection and IRQ propagation verified across AXI SoC!")
-
-
-# ==============================================================================
-# TEST 5: Vector Multi-Term Accumulation Execution on AXI SoC
-# ==============================================================================
-@cocotb.test()
-async def test_axi_soc_vector_accumulation(dut):
-    """
-    Test CPU coordinating multi-term vector dot-product on Secure MAC over AXI4-Lite:
-    Term 1: 10 * 5 = 50 (C=0)
-    Term 2: -4 * 6 = -24 (C=50) -> Accum = 26
-    Term 3: 7 * 8 = 56 (C=26) -> Accum = 82
-    Stores final output in RAM[8] (addr 0x20).
-    """
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    await reset_dut(dut)
-
-    # Program:
-    # x1 = 0x80000000 (MAC Base)
-    # x2 = 0x00000020 (RAM Target)
-    # Perform 3 MAC steps iteratively via direct AXI register programming
-    program = [
-        # Setup base addresses: x1 = 0x8000_0000 (MAC), x2 = 0x0000_0020 (RAM Target)
-        0x800000B7,  # lui  x1, 0x80000      (x1 = 0x8000_0000)
-        0x00000137,  # lui  x2, 0x00000      (x2 = 0x0000_0000)
-        0x02010113,  # addi x2, x2, 32       (x2 = 0x0000_0020)
-
-        # Step 1: A=10, B=5, C=0, Start=1 -> Result = 50
-        0x00A00293,  # addi x5, x0, 10       (A=10)
-        0x00500313,  # addi x6, x0, 5        (B=5)
-        0x0050A023,  # sw   x5, 0(x1)        (REG_A = 10)
-        0x0060A223,  # sw   x6, 4(x1)        (REG_B = 5)
-        0x0000A423,  # sw   x0, 8(x1)        (REG_C = 0)
-        0x00100393,  # addi x7, x0, 1
-        0x0070A623,  # sw   x7, 12(x1)       (REG_CTRL = 1)
-        0x0140A303,  # lw   x6, 20(x1)       (poll status)
-        0x00237393,  # andi x7, x6, 2        (check done bit)
-        0xFE038CE3,  # beq  x7, x0, -8       (loop until done)
-        0x0100A403,  # lw   x8, 16(x1)       (x8 = REG_OUT at 0x10, should be 50)
-
-        # Step 2: A=-4, B=6, C=x8 (50), Start=1 -> Result = -24 + 50 = 26
-        0xFFC00293,  # addi x5, x0, -4       (A=-4)
-        0x00600313,  # addi x6, x0, 6        (B=6)
-        0x0050A023,  # sw   x5, 0(x1)        (REG_A = -4)
-        0x0060A223,  # sw   x6, 4(x1)        (REG_B = 6)
-        0x0080A423,  # sw   x8, 8(x1)        (REG_C = 50)
-        0x00100393,  # addi x7, x0, 1
-        0x0070A623,  # sw   x7, 12(x1)       (REG_CTRL = 1)
-        0x0140A303,  # lw   x6, 20(x1)       (poll status)
-        0x00237393,  # andi x7, x6, 2
-        0xFE038CE3,  # beq  x7, x0, -8
-        0x0100A403,  # lw   x8, 16(x1)       (x8 = REG_OUT at 0x10, should be 26)
-
-        # Step 3: A=7, B=8, C=x8 (26), Start=1 -> Result = 56 + 26 = 82
-        0x00700293,  # addi x5, x0, 7        (A=7)
-        0x00800313,  # addi x6, x0, 8        (B=8)
-        0x0050A023,  # sw   x5, 0(x1)        (REG_A = 7)
-        0x0060A223,  # sw   x6, 4(x1)        (REG_B = 8)
-        0x0080A423,  # sw   x8, 8(x1)        (REG_C = 26)
-        0x00100393,  # addi x7, x0, 1
-        0x0070A623,  # sw   x7, 12(x1)       (REG_CTRL = 1)
-        0x0140A303,  # lw   x6, 20(x1)       (poll status)
-        0x00237393,  # andi x7, x6, 2
-        0xFE038CE3,  # beq  x7, x0, -8
-        0x0100A403,  # lw   x8, 16(x1)       (x8 = REG_OUT at 0x10, should be 82)
-
-        # Store final result into RAM[32] and Halt
-        0x00812023,  # sw   x8, 0(x2)        (RAM[32] = 82)
-        0x0000006F,  # jal  x0, 0            (halt)
-    ]
-
-    for i, instr in enumerate(program):
-        dut.u_cpu.u_imem.RAM[i].value = instr
-
-    dut.rst_n.value = 0
-    await ClockCycles(dut.clk, 2)
-    dut.rst_n.value = 1
-
-    # Run for 500 cycles to complete all 3 AXI MAC computations and RAM write
-    await ClockCycles(dut.clk, 500)
-
-
-    # Word index for address 32 is (32 >> 2) = 8
-    ram_result = int(dut.u_dmem_axi.u_ram.RAM[8].value)
-    dut._log.info(f"Final Multi-Term MAC Output in RAM[8]: {ram_result} (Expected: 82)")
-    assert ram_result == 82, f"Vector MAC accumulation failed! Expected 82, got {ram_result}"
-    dut._log.info("PASS: Multi-term vector dot-product execution over AXI4-Lite SoC verified perfectly!")
-
-
-# ==============================================================================
-# TEST 6: IRQ Clear and Post-Fault SoC Pipeline Recovery
-# ==============================================================================
-@cocotb.test()
-async def test_axi_soc_irq_clear_and_recovery(dut):
-    """
-    Test that once IRQ is triggered by a fault, clearing control/status registers
-    drops IRQ line to 0, enabling the system to resume error-free execution.
-    """
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    await reset_dut(dut)
-
-    test_dir = Path(__file__).resolve().parent
-    root_dir = test_dir.parent.parent.parent
-    hex_path = root_dir / "sw" / "bin" / "mac_program.hex"
-    load_hex_into_imem(dut, hex_path)
-
-    dut.rst_n.value = 0
-    await ClockCycles(dut.clk, 2)
-    dut.rst_n.value = 1
-
-    # Wait until MAC starts computing stage 2
-    await wait_for_signal(dut.u_secure_mac_axi.u_secure_mac_core.valid_d2, value=1, timeout_cycles=1000, clk=dut.clk)
-
-    # Inject transient fault
-    await Timer(1, unit="ns")
-    orig_val = int(dut.u_secure_mac_axi.u_secure_mac_core.pipe_product.value)
-    dut.u_secure_mac_axi.u_secure_mac_core.pipe_product.value = orig_val ^ (1 << 4)
-
-    # Wait for IRQ assertion
-    for _ in range(8):
-        await RisingEdge(dut.clk)
-    assert int(dut.irq.value) == 1, "IRQ was not asserted upon fault"
-
-    # CPU or watchdog clears the fault status by writing 0 to CTRL/STATUS register
-    dut.u_secure_mac_axi.status_fault_sticky.value = 0
-    await RisingEdge(dut.clk)
-    await Timer(1, unit="ns")
-
-    assert int(dut.irq.value) == 0, "IRQ should drop to 0 after fault status is cleared"
-    dut._log.info("PASS: IRQ clear and post-fault SoC pipeline recovery verified successfully!")
-
+    status = reg(dut, 16)
+    assert status & ST_ZEROIZED, f"STATUS.ZEROIZED must be 1 after SW_ZEROIZE (STATUS=0x{status:08x})"
+    assert not status & ST_FAULT_ALERT, f"SW_ZEROIZE must not raise FAULT_ALERT (STATUS=0x{status:08x})"
+    assert reg(dut, 17) == 0, "DOUT0 must read 0 after zeroization"
+    for i in range(8):
+        assert int(dut.u_aes256_axi.key_regs[i].value) == 0, f"key_regs[{i}] must be cleared"
+    assert int(dut.irq.value) == 0, "irq must stay 0 for a software zeroize"

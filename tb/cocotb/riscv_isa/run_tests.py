@@ -1,6 +1,6 @@
 """
 Runner for RV32I ISA Compliance cocotb tests.
-Uses cocotb_tools.runner with Icarus Verilog on top_module.
+Uses cocotb_tools.runner with Icarus Verilog on top_module_axi (sim.f).
 """
 import os
 import sys
@@ -18,27 +18,11 @@ def run_riscv_isa_tests():
     sim_build = test_dir / "sim_build"
     clean_results_xml(sim_build / "results.xml")
 
+    # Full AXI SoC from the simulation filelist (CPU + AXI bus + dmem_axi + aes256_axi + SVA checkers)
     sources = [
-        root_dir / "rtl" / "security" / "rst_glitch_filter.sv",
-        root_dir / "rtl" / "cpu" / "alu.sv",
-        root_dir / "rtl" / "cpu" / "branch_cmp.sv",
-        root_dir / "rtl" / "cpu" / "control_unit.sv",
-        root_dir / "rtl" / "cpu" / "hazard_unit_sva.sv",
-        root_dir / "rtl" / "cpu" / "hazard_unit.sv",
-        root_dir / "rtl" / "cpu" / "imem.sv",
-        root_dir / "rtl" / "cpu" / "dmem.sv",
-        root_dir / "rtl" / "cpu" / "instruction_decoder.sv",
-        root_dir / "rtl" / "cpu" / "pipe_if_id.sv",
-        root_dir / "rtl" / "cpu" / "pipe_id_ex.sv",
-        root_dir / "rtl" / "cpu" / "pipe_ex_mem.sv",
-        root_dir / "rtl" / "cpu" / "pipe_mem_wb.sv",
-        root_dir / "rtl" / "cpu" / "regfile.sv",
-        root_dir / "rtl" / "cpu" / "riscv_cpu.sv",
-        root_dir / "rtl" / "mac" / "secure_mac_sva.sv",
-        root_dir / "rtl" / "mac" / "ewma_tracker_sva.sv",
-        root_dir / "rtl" / "mac" / "ewma_tracker.sv",
-        root_dir / "rtl" / "mac" / "secure_mac.v",
-        root_dir / "rtl" / "top" / "top_module.v",
+        root_dir / line.strip()
+        for line in (root_dir / "rtl" / "filelists" / "sim.f").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith(("//", "#"))
     ]
 
     for src in sources:
@@ -47,14 +31,14 @@ def run_riscv_isa_tests():
     runner = IcarusTolerant()
     runner.build(
         sources=sources,
-        hdl_toplevel="top_module",
+        hdl_toplevel="top_module_axi",
         build_dir=sim_build,
         build_args=["-g2012"],
         waves=True,
         always=True,
     )
     results_xml = runner.test(
-        hdl_toplevel="top_module",
+        hdl_toplevel="top_module_axi",
         test_module="test_riscv_isa",
         build_dir=sim_build,
         waves=True,

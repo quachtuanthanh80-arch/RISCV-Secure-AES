@@ -59,7 +59,7 @@ def main() -> int:
     env["WAVES"] = args.waves
 
     # Legacy suites still bound to the removed Secure MAC RTL are not listed here until ported to AES
-    # (tracked in handoff/HANDOFF.md): riscv_isa, cocotb top_module_axi, benchmarks, redteam,
+    # (tracked in handoff/HANDOFF.md): benchmarks, redteam,
     # uvm, run_xsim_uvm, mutate_rtl.
     gates_cmd = ["wsl", "-d", "Ubuntu", "--", "bash", "/mnt/d/NCKH/tools/gates/run_phase3_gates.sh"]
 
@@ -73,8 +73,10 @@ def main() -> int:
     stage_b_parallel = [
         ("3. Cocotb Hazard Unit Tests & SVA Invariants", py_cmd + [str(root_dir / "tb" / "cocotb" / "hazard_unit" / "run_tests.py")]),
         ("4. Cocotb CPU Core Sub-Units (Branch & Regfile)", py_cmd + [str(root_dir / "tb" / "cocotb" / "cpu_units" / "run_tests.py")]),
+        ("4b. RV32I ISA Micro-Program Suite on top_module_axi", py_cmd + [str(root_dir / "tb" / "cocotb" / "riscv_isa" / "run_tests.py")]),
         ("5. Cocotb CPU-to-AXI Master Bridge Suite", py_cmd + [str(root_dir / "tb" / "cocotb" / "cpu_axi_bridge" / "run_tests.py")]),
         ("6. Cocotb AXI4-Lite Crossbar Interconnect Suite", py_cmd + [str(root_dir / "tb" / "cocotb" / "axi_interconnect" / "run_tests.py")]),
+        ("6b. Cocotb SoC Integration: CPU drives dmem_axi + aes256_axi (FIPS-197 C.3, SW_ZEROIZE)", py_cmd + [str(root_dir / "tb" / "cocotb" / "top_module_axi" / "run_tests.py")]),
     ]
 
     if not args.skip_heavy:

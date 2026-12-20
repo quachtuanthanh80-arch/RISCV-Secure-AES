@@ -61,7 +61,8 @@ async def run_micro_program(dut, program, cycles=25):
     for i, instr in enumerate(program):
         dut.u_cpu.u_imem.RAM[i].value = instr & 0xFFFFFFFF
 
-    # Pulse reset
+    # Pulse reset (test_mode=0: mission mode, reset passes through rst_glitch_filter)
+    dut.test_mode.value = 0
     dut.rst_n.value = 0
     await ClockCycles(dut.clk, 3)
     dut.rst_n.value = 1

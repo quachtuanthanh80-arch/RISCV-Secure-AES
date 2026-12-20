@@ -14,34 +14,11 @@ def test_top_module_axi_runner():
     sim_build = test_dir / "sim_build"
     clean_results_xml(sim_build / "results.xml")
 
+    # Full AXI SoC from the simulation filelist (CPU + AXI bus + dmem_axi + aes256_axi + SVA checkers)
     sources = [
-        root_dir / "rtl" / "security" / "rst_glitch_filter.sv",
-        root_dir / "rtl" / "cpu" / "alu.sv",
-        root_dir / "rtl" / "cpu" / "branch_cmp.sv",
-        root_dir / "rtl" / "cpu" / "control_unit.sv",
-        root_dir / "rtl" / "cpu" / "hazard_unit.sv",
-        root_dir / "rtl" / "cpu" / "hazard_unit_sva.sv",
-        root_dir / "rtl" / "cpu" / "imem.sv",
-        root_dir / "rtl" / "cpu" / "dmem.sv",
-        root_dir / "rtl" / "cpu" / "dmem_axi.v",
-        root_dir / "rtl" / "cpu" / "instruction_decoder.sv",
-        root_dir / "rtl" / "cpu" / "pipe_if_id.sv",
-        root_dir / "rtl" / "cpu" / "pipe_id_ex.sv",
-        root_dir / "rtl" / "cpu" / "pipe_ex_mem.sv",
-        root_dir / "rtl" / "cpu" / "pipe_mem_wb.sv",
-        root_dir / "rtl" / "cpu" / "regfile.sv",
-        root_dir / "rtl" / "cpu" / "riscv_cpu.sv",
-        root_dir / "rtl" / "bus" / "cpu_to_axi_master_sva.sv",
-        root_dir / "rtl" / "bus" / "cpu_to_axi_master.v",
-        root_dir / "rtl" / "bus" / "axi_interconnect_sva.sv",
-        root_dir / "rtl" / "bus" / "axi_interconnect_1m2s.v",
-        root_dir / "rtl" / "mac" / "secure_mac_sva.sv",
-        root_dir / "rtl" / "mac" / "ewma_tracker_sva.sv",
-        root_dir / "rtl" / "mac" / "ewma_tracker.sv",
-        root_dir / "rtl" / "mac" / "secure_mac.v",
-        root_dir / "rtl" / "mac" / "secure_mac_axi_sva.sv",
-        root_dir / "rtl" / "mac" / "secure_mac_axi.v",
-        root_dir / "rtl" / "top" / "top_module_axi.v",
+        root_dir / line.strip()
+        for line in (root_dir / "rtl" / "filelists" / "sim.f").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith(("//", "#"))
     ]
 
     for src in sources:
