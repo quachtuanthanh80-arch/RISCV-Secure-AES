@@ -105,7 +105,31 @@ report_utilization -file "${tag}.util.txt"
 report_utilization -hierarchical -file "${tag}.hier_util.txt"
 report_timing_summary -file "${tag}.summary.txt"
 report_timing -max_paths 3 -file "${tag}.top3.txt"
+# Vectorless estimate unless a SAIF from simulation was read before this point; label it as such in reports.
+report_power -file "${tag}.power.txt"
+
+# Post-route gate: setup (WNS) and hold (WHS) must both be non-negative at the requested period.
+set wns [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -setup]]
+set whs [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -hold]]
+if {$wns eq ""} { set wns "NaN" }
+if {$whs eq ""} { set whs "NaN" }
+set commit "UNKNOWN"
+catch { set commit [string trim [exec git -C $R rev-parse HEAD]] }
+set fmax "NaN"
+if {[string is double -strict $wns]} { set fmax [format "%.2f" [expr {1000.0 / ($period - $wns)}]] }
+
+set res_fp [open "${tag}.gate.txt" w]
+puts $res_fp "commit=$commit top=$top cfg_mode=$cfg_mode part=$part period_ns=$period flow=OOC_post_route"
+puts $res_fp "WNS_ns=$wns WHS_ns=$whs FMAX_MHz=$fmax"
+close $res_fp
 
 puts "========================================================"
 puts "  TIMING GATE RUN COMPLETE FOR $top (CFG_MODE=$cfg_mode, tag=$tag)"
+puts "  commit=$commit WNS=$wns ns WHS=$whs ns Fmax=$fmax MHz"
 puts "========================================================"
+
+if {![string is double -strict $wns] || ![string is double -strict $whs] || $wns < 0 || $whs < 0} {
+    puts "TIMING_GATE_FAIL"
+    exit 1
+}
+puts "TIMING_GATE_PASS"
