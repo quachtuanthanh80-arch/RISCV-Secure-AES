@@ -968,6 +968,11 @@ module aes256_core #(
                 cover($past(zeroize_en_o && (state_reg != 128'h0 || ks_reg != 256'h0)) && zeroized_o);
                 if (CFG_MODE != 0) begin
                     cover(self_test_pass_o && !fault_alert_o);
+                    cover(fsm_state_q == ST_ST_EVAL);
+`ifdef FORMAL_CORE_TOP
+                    cover(fsm_state_q == ST_RETRY);
+                    cover(fault_alert_o);
+`endif
                 end
             end
         end

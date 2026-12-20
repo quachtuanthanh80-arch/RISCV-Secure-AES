@@ -113,12 +113,29 @@ def cmd_check() -> int:
     return 0
 
 
+def count_sby_tasks(sby_file: Path) -> int:
+    in_tasks = False
+    count = 0
+    for raw in sby_file.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            in_tasks = (line == "[tasks]")
+            continue
+        if in_tasks:
+            count += 1
+    return count
+
+
 def run_sby(target: FormalTarget, log_dir: Optional[Path]) -> bool:
     sby_file = FORMAL_DIR / target.filename
     print(f"\n=== Running SymbiYosys: {sby_file.name} ===", flush=True)
     if not sby_file.is_file():
         print(f"[MISSING] {sby_file} does not exist.", file=sys.stderr)
         return False
+
+    expected_tasks = count_sby_tasks(sby_file)
 
     if shutil.which("sby"):
         cmd = ["sby", "-f", sby_file.name]
@@ -142,12 +159,23 @@ def run_sby(target: FormalTarget, log_dir: Optional[Path]) -> bool:
         stamp = f"Commit: {git.stdout.strip()} dirty_files={len(dirty.stdout.splitlines())}\n"
         (log_dir / f"formal_{target.name}.log").write_text(stamp + combined, encoding="utf-8")
 
-    # Reject vacuous/silent success: require both rc==0 and explicit SymbiYosys PASS marker.
-    passed = (proc.returncode == 0) and ("DONE (PASS, rc=0)" in combined)
+    # Reject vacuous/silent/partial success: require exact task count, rc==0, and no unreached covers.
+    passed_tasks = combined.count("DONE (PASS, rc=0)")
+    has_fail = ("DONE (FAIL" in combined) or ("DONE (ERROR" in combined)
+    has_unreached = "Unreached cover" in combined
+    passed = (
+        (proc.returncode == 0)
+        and (expected_tasks > 0)
+        and (passed_tasks == expected_tasks)
+        and (not has_fail)
+        and (not has_unreached)
+    )
+    print(f"[TASK_SUMMARY] {sby_file.name}: {passed_tasks}/{expected_tasks} tasks passed", flush=True)
     if not passed:
         print(
             f"[FAIL] {sby_file.name} failed (exit={proc.returncode}, "
-            f"has_pass_marker={'DONE (PASS, rc=0)' in combined}).",
+            f"passed_tasks={passed_tasks}/{expected_tasks}, has_fail={has_fail}, "
+            f"has_unreached_cover={has_unreached}).",
             file=sys.stderr,
         )
     return passed

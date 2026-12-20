@@ -474,6 +474,7 @@ module aes256_axi #(
     reg f_saw_key_wr = 1'b0;
     reg f_aw_only = 1'b0;
     reg f_w_only  = 1'b0;
+    reg f_aw_w_same = 1'b0;
     reg [1:0] f_exp_bresp = 2'b00;
     reg [1:0] f_b_stall = 2'd0;
     reg [1:0] f_r_stall = 2'd0;
@@ -491,6 +492,7 @@ module aes256_axi #(
             f_saw_key_wr <= 1'b0;
             f_aw_only    <= 1'b0;
             f_w_only     <= 1'b0;
+            f_aw_w_same  <= 1'b0;
             f_exp_bresp  <= 2'b00;
             f_b_stall    <= 2'd0;
             f_r_stall    <= 2'd0;
@@ -502,9 +504,11 @@ module aes256_axi #(
             end
             if (aw_fire && !w_fire && !w_latched_q) f_aw_only <= 1'b1;
             if (w_fire && !aw_fire && !aw_latched_q) f_w_only  <= 1'b1;
+            if (aw_fire && w_fire) f_aw_w_same <= 1'b1;
             if (bvalid_q && s_axi_bready) begin
-                f_aw_only <= 1'b0;
-                f_w_only  <= 1'b0;
+                f_aw_only   <= 1'b0;
+                f_w_only    <= 1'b0;
+                f_aw_w_same <= 1'b0;
             end
             if (s_axi_bvalid && !s_axi_bready) begin
                 if (f_b_stall != 2'd3) f_b_stall <= f_b_stall + 2'd1;
@@ -577,6 +581,9 @@ module aes256_axi #(
                 // Non-vacuous reachability covers
                 cover(f_aw_only && bvalid_q && s_axi_bresp == AXI_RESP_OKAY);
                 cover(f_w_only  && bvalid_q && s_axi_bresp == AXI_RESP_OKAY);
+                cover(f_aw_w_same && bvalid_q && s_axi_bresp == AXI_RESP_OKAY);
+                cover($past(ar_fire && dout_readable && (rd_off >= 8'h30) && (rd_off <= 8'h3C)) &&
+                      s_axi_rvalid && (s_axi_rresp == AXI_RESP_OKAY) && (s_axi_rdata != 32'h0));
                 cover(f_saw_key_wr && $past(ar_fire) && ($past(rd_off) <= 8'h1C) && s_axi_rvalid && s_axi_rdata == 32'h0);
                 cover($past(core_zeroize_en && (key_regs[0] != 32'h0 || din_regs[0] != 32'h0)) && core_zeroized && !core_fault_alert);
                 cover($past(ar_fire) && !$past(rd_addr_ok) && s_axi_rresp == AXI_RESP_SLVERR);

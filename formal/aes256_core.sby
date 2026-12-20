@@ -51,15 +51,15 @@ parity_mc: prep -top fv_aes256_parity_mc
 parity_ks: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_keysched.sv fv_aes256_parity_exact.sv
 parity_ks: prep -top fv_aes256_parity_ks
 
-bmc_cfg0: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
-bmc_cfg1: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
-bmc_cfg2: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
-prove_cfg0: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
-prove_cfg1: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
-prove_cfg2: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
-cover_cfg0: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
-cover_cfg1: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
-cover_cfg2: read_verilog -sv -formal fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
+bmc_cfg0: read_verilog -sv -formal -DFORMAL_CORE_TOP fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
+bmc_cfg1: read_verilog -sv -formal -DFORMAL_CORE_TOP fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
+bmc_cfg2: read_verilog -sv -formal -DFORMAL_CORE_TOP fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
+prove_cfg0: read_verilog -sv -formal -DFORMAL_CORE_TOP fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
+prove_cfg1: read_verilog -sv -formal -DFORMAL_CORE_TOP fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
+prove_cfg2: read_verilog -sv -formal -DFORMAL_CORE_TOP fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
+cover_cfg0: read_verilog -sv -formal -DFORMAL_CORE_TOP fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
+cover_cfg1: read_verilog -sv -formal -DFORMAL_CORE_TOP fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
+cover_cfg2: read_verilog -sv -formal -DFORMAL_CORE_TOP fv_aes256_sbox_stub.sv aes256_mixcolumns.sv aes256_keysched.sv aes256_core.sv
 
 bmc_cfg0: chparam -set CFG_MODE 0 aes256_core
 prove_cfg0: chparam -set CFG_MODE 0 aes256_core
