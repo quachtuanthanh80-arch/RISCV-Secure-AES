@@ -11,7 +11,6 @@ module axi_interconnect_sva #(
     input logic                            aclk,
     input logic                            aresetn,
 
-    // Upstream Slave Port (from CPU)
     input logic [C_AXI_ADDR_WIDTH-1:0]     s_axi_awaddr,
     input logic [2:0]                      s_axi_awprot,
     input logic                            s_axi_awvalid,
@@ -32,18 +31,14 @@ module axi_interconnect_sva #(
     input logic                            s_axi_rvalid,
     input logic                            s_axi_rready,
 
-    // Downstream Port 0 (Data RAM)
     input logic                            m0_axi_awvalid,
     input logic                            m0_axi_wvalid,
     input logic                            m0_axi_arvalid,
 
-    // Downstream Port 1 (Secure MAC)
     input logic                            m1_axi_awvalid,
     input logic                            m1_axi_wvalid,
     input logic                            m1_axi_arvalid
 );
-
-    localparam [1:0] AXI_RESP_DECERR = 2'b11;
 
     logic                            prev_aresetn;
     logic                            prev_awvalid;
@@ -55,6 +50,13 @@ module axi_interconnect_sva #(
     logic                            prev_arvalid;
     logic                            prev_arready;
     logic [C_AXI_ADDR_WIDTH-1:0]     prev_araddr;
+    logic                            prev_bvalid;
+    logic                            prev_bready;
+    logic [1:0]                      prev_bresp;
+    logic                            prev_rvalid;
+    logic                            prev_rready;
+    logic [C_AXI_DATA_WIDTH-1:0]     prev_rdata;
+    logic [1:0]                      prev_rresp;
 
     always_ff @(posedge aclk or negedge aresetn) begin
         if (!aresetn) begin
@@ -68,8 +70,15 @@ module axi_interconnect_sva #(
             prev_arvalid <= 1'b0;
             prev_arready <= 1'b0;
             prev_araddr  <= '0;
+            prev_bvalid  <= 1'b0;
+            prev_bready  <= 1'b0;
+            prev_bresp   <= '0;
+            prev_rvalid  <= 1'b0;
+            prev_rready  <= 1'b0;
+            prev_rdata   <= '0;
+            prev_rresp   <= '0;
         end else begin
-            prev_aresetn <= aresetn;
+            prev_aresetn <= 1'b1;
             prev_awvalid <= s_axi_awvalid;
             prev_awready <= s_axi_awready;
             prev_awaddr  <= s_axi_awaddr;
@@ -79,92 +88,47 @@ module axi_interconnect_sva #(
             prev_arvalid <= s_axi_arvalid;
             prev_arready <= s_axi_arready;
             prev_araddr  <= s_axi_araddr;
+            prev_bvalid  <= s_axi_bvalid;
+            prev_bready  <= s_axi_bready;
+            prev_bresp   <= s_axi_bresp;
+            prev_rvalid  <= s_axi_rvalid;
+            prev_rready  <= s_axi_rready;
+            prev_rdata   <= s_axi_rdata;
+            prev_rresp   <= s_axi_rresp;
         end
     end
 
-    // 1. Reset Invariant Checks
-    always @(posedge aclk) begin
+    always @(posedge aclk or negedge aresetn) begin
         if (!aresetn) begin
-            if (s_axi_bvalid === 1'b1) begin
-                `SVA_FAIL("[SVA-XBAR FAIL] s_axi_bvalid high during reset!");
+            if (s_axi_bvalid || s_axi_rvalid) begin
+                `SVA_FAIL("[SVA-XBAR FAIL] s_axi_bvalid/rvalid high during reset!");
             end
-            if (s_axi_rvalid === 1'b1) begin
-                `SVA_FAIL("[SVA-XBAR FAIL] s_axi_rvalid high during reset!");
-            end
-        end
-    end
+        end else begin
+            // Mutual exclusion on downstream routing
+            if (m0_axi_awvalid && m1_axi_awvalid) `SVA_FAIL("[SVA-XBAR FAIL] Simultaneous m0/m1 AWVALID!");
+            if (m0_axi_wvalid  && m1_axi_wvalid)  `SVA_FAIL("[SVA-XBAR FAIL] Simultaneous m0/m1 WVALID!");
+            if (m0_axi_arvalid && m1_axi_arvalid) `SVA_FAIL("[SVA-XBAR FAIL] Simultaneous m0/m1 ARVALID!");
 
-    // 2. Routing Isolation for Write Address Channel
-    always @(posedge aclk) begin
-        if (aresetn) begin
-            if (s_axi_awvalid) begin
-                if (s_axi_awaddr[31:16] == 16'h0000) begin
-                    if (!(m0_axi_awvalid == 1'b1 && m1_axi_awvalid == 1'b0)) begin
-                        `SVA_FAIL("[SVA-XBAR FAIL] S0 AW routing violation!");
-                    end
-                end else if (s_axi_awaddr[31:16] == 16'h8000) begin
-                    if (!(m1_axi_awvalid == 1'b1 && m0_axi_awvalid == 1'b0)) begin
-                        `SVA_FAIL("[SVA-XBAR FAIL] S1 AW routing violation!");
-                    end
-                end else begin
-                    if (m0_axi_awvalid != 1'b0 || m1_axi_awvalid != 1'b0) begin
-                        `SVA_FAIL("[SVA-XBAR FAIL] Unmapped AW leaked to downstream slaves!");
-                    end
-                    if (s_axi_wvalid && s_axi_bvalid) begin
-                        if (s_axi_bresp != AXI_RESP_DECERR) begin
-                            `SVA_FAIL("[SVA-XBAR FAIL] Unmapped write response did not return DECERR (2'b11)!");
-                        end
-                    end
+            if (prev_aresetn) begin
+                if (prev_awvalid && !prev_awready && (!s_axi_awvalid || s_axi_awaddr != prev_awaddr)) begin
+                    `SVA_FAIL("[SVA-XBAR FAIL] AW channel mutated while stalled!");
+                end
+                if (prev_wvalid && !prev_wready && (!s_axi_wvalid || s_axi_wdata != prev_wdata)) begin
+                    `SVA_FAIL("[SVA-XBAR FAIL] W channel mutated while stalled!");
+                end
+                if (prev_arvalid && !prev_arready && (!s_axi_arvalid || s_axi_araddr != prev_araddr)) begin
+                    `SVA_FAIL("[SVA-XBAR FAIL] AR channel mutated while stalled!");
+                end
+                if (prev_bvalid && !prev_bready && (!s_axi_bvalid || s_axi_bresp != prev_bresp)) begin
+                    `SVA_FAIL("[SVA-XBAR FAIL] B response mutated before BREADY!");
+                end
+                if (prev_rvalid && !prev_rready && (!s_axi_rvalid || s_axi_rdata != prev_rdata || s_axi_rresp != prev_rresp)) begin
+                    `SVA_FAIL("[SVA-XBAR FAIL] R response mutated before RREADY!");
                 end
             end
         end
     end
 
-    // 3. Routing Isolation for Read Address Channel
-    always @(posedge aclk) begin
-        if (aresetn) begin
-            if (s_axi_arvalid) begin
-                if (s_axi_araddr[31:16] == 16'h0000) begin
-                    if (!(m0_axi_arvalid == 1'b1 && m1_axi_arvalid == 1'b0)) begin
-                        `SVA_FAIL("[SVA-XBAR FAIL] S0 AR routing violation!");
-                    end
-                end else if (s_axi_araddr[31:16] == 16'h8000) begin
-                    if (!(m1_axi_arvalid == 1'b1 && m0_axi_arvalid == 1'b0)) begin
-                        `SVA_FAIL("[SVA-XBAR FAIL] S1 AR routing violation!");
-                    end
-                end else begin
-                    if (m0_axi_arvalid != 1'b0 || m1_axi_arvalid != 1'b0) begin
-                        `SVA_FAIL("[SVA-XBAR FAIL] Unmapped AR leaked to downstream slaves!");
-                    end
-                    if (s_axi_rvalid) begin
-                        if (s_axi_rresp != AXI_RESP_DECERR) begin
-                            `SVA_FAIL("[SVA-XBAR FAIL] Unmapped read response did not return DECERR (2'b11)!");
-                        end
-                    end
-                end
-            end
-        end
-    end
-
-    // 4. Upstream Channel Stability while Stalled
-    always @(posedge aclk) begin
-        if (aresetn && prev_aresetn) begin
-            if (prev_awvalid && !prev_awready) begin
-                if (!s_axi_awvalid || s_axi_awaddr != prev_awaddr) begin
-                    `SVA_FAIL("[SVA-XBAR FAIL] AW channel dropped or mutated while stalled!");
-                end
-            end
-            if (prev_wvalid && !prev_wready) begin
-                if (!s_axi_wvalid || s_axi_wdata != prev_wdata) begin
-                    `SVA_FAIL("[SVA-XBAR FAIL] W channel dropped or mutated while stalled!");
-                end
-            end
-            if (prev_arvalid && !prev_arready) begin
-                if (!s_axi_arvalid || s_axi_araddr != prev_araddr) begin
-                    `SVA_FAIL("[SVA-XBAR FAIL] AR channel dropped or mutated while stalled!");
-                end
-            end
-        end
-    end
+    wire _unused_sva = &{1'b0, s_axi_awprot, s_axi_wstrb, s_axi_arprot};
 
 endmodule

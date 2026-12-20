@@ -10,59 +10,144 @@ module cpu_to_axi_master #(
     input  wire                                 mem_write,
     input  wire [C_M_AXI_DATA_WIDTH-1:0]        mem_wdata,
     input  wire                                 mem_valid,
-    output wire                                 mem_ready,
-    output wire [C_M_AXI_DATA_WIDTH-1:0]        mem_rdata,
+    output reg                                  mem_ready,
+    output reg  [C_M_AXI_DATA_WIDTH-1:0]        mem_rdata,
 
-    output wire [C_M_AXI_ADDR_WIDTH-1:0]        m_axi_awaddr,
+    output reg  [C_M_AXI_ADDR_WIDTH-1:0]        m_axi_awaddr,
     output wire [2:0]                           m_axi_awprot,
-    output wire                                 m_axi_awvalid,
+    output reg                                  m_axi_awvalid,
     input  wire                                 m_axi_awready,
 
-    output wire [C_M_AXI_DATA_WIDTH-1:0]        m_axi_wdata,
+    output reg  [C_M_AXI_DATA_WIDTH-1:0]        m_axi_wdata,
     output wire [(C_M_AXI_DATA_WIDTH/8)-1:0]    m_axi_wstrb,
-    output wire                                 m_axi_wvalid,
+    output reg                                  m_axi_wvalid,
     input  wire                                 m_axi_wready,
 
     input  wire [1:0]                           m_axi_bresp,
     input  wire                                 m_axi_bvalid,
-    output wire                                 m_axi_bready,
+    output reg                                  m_axi_bready,
 
-    output wire [C_M_AXI_ADDR_WIDTH-1:0]        m_axi_araddr,
+    output reg  [C_M_AXI_ADDR_WIDTH-1:0]        m_axi_araddr,
     output wire [2:0]                           m_axi_arprot,
-    output wire                                 m_axi_arvalid,
+    output reg                                  m_axi_arvalid,
     input  wire                                 m_axi_arready,
 
     input  wire [C_M_AXI_DATA_WIDTH-1:0]        m_axi_rdata,
     input  wire [1:0]                           m_axi_rresp,
     input  wire                                 m_axi_rvalid,
-    output wire                                 m_axi_rready
+    output reg                                  m_axi_rready
 );
 
-    assign m_axi_awprot = 3'b000;
-    assign m_axi_arprot = 3'b000;
-    assign m_axi_wstrb  = 4'b1111;
+    localparam [1:0] M_IDLE      = 2'b00;
+    localparam [1:0] M_WR_ACTIVE = 2'b01;
+    localparam [1:0] M_RD_ACTIVE = 2'b10;
+    localparam [1:0] M_COMPLETE  = 2'b11;
 
-    wire is_write = mem_valid & mem_write;
-    wire is_read  = mem_valid & (~mem_write);
+    assign m_axi_awprot = 3'b001; // M-mode Privileged Data access (IHI 0022E)
+    assign m_axi_arprot = 3'b001;
+    assign m_axi_wstrb  = {(C_M_AXI_DATA_WIDTH/8){1'b1}};
 
-    assign m_axi_awaddr  = mem_addr;
-    assign m_axi_awvalid = is_write;
+    reg [1:0] state_q;
+    reg       aw_done_q;
+    reg       w_done_q;
+    reg       ar_done_q;
 
-    assign m_axi_wdata   = mem_wdata;
-    assign m_axi_wvalid  = is_write;
+    wire aw_fire = m_axi_awvalid && m_axi_awready;
+    wire w_fire  = m_axi_wvalid  && m_axi_wready;
+    wire b_fire  = m_axi_bvalid  && m_axi_bready;
+    wire ar_fire = m_axi_arvalid && m_axi_arready;
+    wire r_fire  = m_axi_rvalid  && m_axi_rready;
 
-    assign m_axi_bready  = is_write;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            state_q       <= M_IDLE;
+            aw_done_q     <= 1'b0;
+            w_done_q      <= 1'b0;
+            ar_done_q     <= 1'b0;
+            m_axi_awaddr  <= {C_M_AXI_ADDR_WIDTH{1'b0}};
+            m_axi_awvalid <= 1'b0;
+            m_axi_wdata   <= {C_M_AXI_DATA_WIDTH{1'b0}};
+            m_axi_wvalid  <= 1'b0;
+            m_axi_bready  <= 1'b0;
+            m_axi_araddr  <= {C_M_AXI_ADDR_WIDTH{1'b0}};
+            m_axi_arvalid <= 1'b0;
+            m_axi_rready  <= 1'b0;
+            mem_ready     <= 1'b0;
+            mem_rdata     <= {C_M_AXI_DATA_WIDTH{1'b0}};
+        end else begin
+            case (state_q)
+                M_IDLE: begin
+                    mem_ready <= 1'b0;
+                    mem_rdata <= {C_M_AXI_DATA_WIDTH{1'b0}};
+                    aw_done_q <= 1'b0;
+                    w_done_q  <= 1'b0;
+                    ar_done_q <= 1'b0;
+                    if (mem_valid) begin
+                        if (mem_write) begin
+                            m_axi_awaddr  <= mem_addr;
+                            m_axi_awvalid <= 1'b1;
+                            m_axi_wdata   <= mem_wdata;
+                            m_axi_wvalid  <= 1'b1;
+                            m_axi_bready  <= 1'b1;
+                            state_q       <= M_WR_ACTIVE;
+                        end else begin
+                            m_axi_araddr  <= mem_addr;
+                            m_axi_arvalid <= 1'b1;
+                            m_axi_rready  <= 1'b1;
+                            state_q       <= M_RD_ACTIVE;
+                        end
+                    end
+                end
 
-    assign m_axi_araddr  = mem_addr;
-    assign m_axi_arvalid = is_read;
+                M_WR_ACTIVE: begin
+                    if (aw_fire) begin
+                        m_axi_awvalid <= 1'b0;
+                        aw_done_q     <= 1'b1;
+                    end
+                    if (w_fire) begin
+                        m_axi_wvalid <= 1'b0;
+                        w_done_q     <= 1'b1;
+                    end
+                    if (b_fire && (aw_done_q || aw_fire) && (w_done_q || w_fire)) begin
+                        m_axi_bready <= 1'b0;
+                        mem_ready    <= 1'b1;
+                        state_q      <= M_COMPLETE;
+                    end
+                end
 
-    assign m_axi_rready  = is_read;
+                M_RD_ACTIVE: begin
+                    if (ar_fire) begin
+                        m_axi_arvalid <= 1'b0;
+                        ar_done_q     <= 1'b1;
+                    end
+                    if (r_fire && (ar_done_q || ar_fire)) begin
+                        m_axi_rready <= 1'b0;
+                        mem_rdata    <= m_axi_rdata;
+                        mem_ready    <= 1'b1;
+                        state_q      <= M_COMPLETE;
+                    end
+                end
 
-    // CPU handshaking feedback
-    assign mem_ready = is_write ? (m_axi_bvalid & m_axi_awready & m_axi_wready) :
-                       is_read  ? (m_axi_rvalid & m_axi_arready) : 1'b1;
+                M_COMPLETE: begin
+                    mem_ready <= 1'b0;
+                    mem_rdata <= {C_M_AXI_DATA_WIDTH{1'b0}};
+                    state_q   <= M_IDLE;
+                end
 
-    assign mem_rdata = is_read ? m_axi_rdata : {C_M_AXI_DATA_WIDTH{1'b0}};
+                default: begin
+                    state_q       <= M_IDLE;
+                    m_axi_awvalid <= 1'b0;
+                    m_axi_wvalid  <= 1'b0;
+                    m_axi_bready  <= 1'b0;
+                    m_axi_arvalid <= 1'b0;
+                    m_axi_rready  <= 1'b0;
+                    mem_ready     <= 1'b0;
+                end
+            endcase
+        end
+    end
+
+    wire _unused_resp = &{1'b0, m_axi_bresp, m_axi_rresp};
 
 `ifndef SYNTHESIS
     cpu_to_axi_master_sva #(

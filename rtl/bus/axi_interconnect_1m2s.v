@@ -26,7 +26,7 @@ module axi_interconnect_1m2s #(
     output wire                             s_axi_rvalid,
     input  wire                             s_axi_rready,
 
-    // Slave 0 Port: Data RAM (addr[31] == 0)
+    // Slave 0 Port: Data RAM (0x0000_xxxx)
     output wire [C_AXI_ADDR_WIDTH-1:0]      m0_axi_awaddr,
     output wire [2:0]                       m0_axi_awprot,
     output wire                             m0_axi_awvalid,
@@ -48,7 +48,7 @@ module axi_interconnect_1m2s #(
     input  wire                             m0_axi_rvalid,
     output wire                             m0_axi_rready,
 
-    // Slave 1 Port: Secure MAC (addr[31] == 1)
+    // Slave 1 Port: AES-256 Accelerator (0x8000_xxxx)
     output wire [C_AXI_ADDR_WIDTH-1:0]      m1_axi_awaddr,
     output wire [2:0]                       m1_axi_awprot,
     output wire                             m1_axi_awvalid,
@@ -72,69 +72,156 @@ module axi_interconnect_1m2s #(
 );
 
     localparam [1:0] AXI_RESP_DECERR = 2'b11;
+    localparam [1:0] TGT_S0          = 2'b00;
+    localparam [1:0] TGT_S1          = 2'b01;
+    localparam [1:0] TGT_DECERR      = 2'b10;
 
-    // Giải mã địa chỉ ghi 16-bit prefix: 0x0000 (RAM) và 0x8000 (Secure MAC)
-    wire wr_sel_s0 = (s_axi_awaddr[31:16] == 16'h0000);
-    wire wr_sel_s1 = (s_axi_awaddr[31:16] == 16'h8000);
-    wire wr_unmapped = ~(wr_sel_s0 | wr_sel_s1);
+    // Registered Write Transaction Tracker
+    reg       wr_active_q;
+    reg [1:0] wr_target_q;
+    reg       wr_aw_done_q;
+    reg       wr_w_done_q;
+    reg       bvalid_decerr_q;
+
+    // Registered Read Transaction Tracker
+    reg       rd_active_q;
+    reg [1:0] rd_target_q;
+    reg       rd_ar_done_q;
+    reg       rvalid_decerr_q;
+
+    wire [1:0] wr_sel_comb = (s_axi_awaddr[31:16] == 16'h0000) ? TGT_S0 :
+                             (s_axi_awaddr[31:16] == 16'h8000) ? TGT_S1 : TGT_DECERR;
+
+    wire [1:0] rd_sel_comb = (s_axi_araddr[31:16] == 16'h0000) ? TGT_S0 :
+                             (s_axi_araddr[31:16] == 16'h8000) ? TGT_S1 : TGT_DECERR;
+
+    wire [1:0] wr_tgt_eff = wr_active_q ? wr_target_q : wr_sel_comb;
+    wire       wr_can_route = wr_active_q || s_axi_awvalid;
 
     assign m0_axi_awaddr  = s_axi_awaddr;
     assign m0_axi_awprot  = s_axi_awprot;
-    assign m0_axi_awvalid = s_axi_awvalid & wr_sel_s0;
+    assign m0_axi_awvalid = wr_can_route && !wr_aw_done_q && (wr_tgt_eff == TGT_S0) && s_axi_awvalid;
     assign m0_axi_wdata   = s_axi_wdata;
     assign m0_axi_wstrb   = s_axi_wstrb;
-    assign m0_axi_wvalid  = s_axi_wvalid & wr_sel_s0;
-    assign m0_axi_bready  = s_axi_bready & wr_sel_s0;
+    assign m0_axi_wvalid  = wr_can_route && !wr_w_done_q  && (wr_tgt_eff == TGT_S0) && s_axi_wvalid;
+    assign m0_axi_bready  = wr_active_q  && (wr_target_q == TGT_S0) && s_axi_bready;
 
     assign m1_axi_awaddr  = s_axi_awaddr;
     assign m1_axi_awprot  = s_axi_awprot;
-    assign m1_axi_awvalid = s_axi_awvalid & wr_sel_s1;
+    assign m1_axi_awvalid = wr_can_route && !wr_aw_done_q && (wr_tgt_eff == TGT_S1) && s_axi_awvalid;
     assign m1_axi_wdata   = s_axi_wdata;
     assign m1_axi_wstrb   = s_axi_wstrb;
-    assign m1_axi_wvalid  = s_axi_wvalid & wr_sel_s1;
-    assign m1_axi_bready  = s_axi_bready & wr_sel_s1;
+    assign m1_axi_wvalid  = wr_can_route && !wr_w_done_q  && (wr_tgt_eff == TGT_S1) && s_axi_wvalid;
+    assign m1_axi_bready  = wr_active_q  && (wr_target_q == TGT_S1) && s_axi_bready;
 
-    // Master Write Channel Feedback with DECERR handling
-    assign s_axi_awready  = wr_sel_s0 ? m0_axi_awready :
-                            wr_sel_s1 ? m1_axi_awready : 1'b1;
+    wire decerr_awready = !wr_aw_done_q && !bvalid_decerr_q;
+    wire decerr_wready  = !wr_w_done_q  && !bvalid_decerr_q;
 
-    assign s_axi_wready   = wr_sel_s0 ? m0_axi_wready  :
-                            wr_sel_s1 ? m1_axi_wready  : 1'b1;
+    assign s_axi_awready = (!wr_can_route || wr_aw_done_q) ? 1'b0 :
+                           (wr_tgt_eff == TGT_S0) ? m0_axi_awready :
+                           (wr_tgt_eff == TGT_S1) ? m1_axi_awready : decerr_awready;
 
-    assign s_axi_bvalid   = wr_sel_s0 ? m0_axi_bvalid  :
-                            wr_sel_s1 ? m1_axi_bvalid  : (s_axi_awvalid & s_axi_wvalid);
+    assign s_axi_wready  = (!wr_can_route || wr_w_done_q) ? 1'b0 :
+                           (wr_tgt_eff == TGT_S0) ? m0_axi_wready :
+                           (wr_tgt_eff == TGT_S1) ? m1_axi_wready : decerr_wready;
 
-    assign s_axi_bresp    = wr_sel_s0 ? m0_axi_bresp   :
-                            wr_sel_s1 ? m1_axi_bresp   : AXI_RESP_DECERR;
+    assign s_axi_bvalid  = !wr_active_q ? 1'b0 :
+                           (wr_target_q == TGT_S0) ? m0_axi_bvalid :
+                           (wr_target_q == TGT_S1) ? m1_axi_bvalid : bvalid_decerr_q;
 
-    // Read Path Decoding
-    wire rd_sel_s0 = (s_axi_araddr[31:16] == 16'h0000);
-    wire rd_sel_s1 = (s_axi_araddr[31:16] == 16'h8000);
-    wire rd_unmapped = ~(rd_sel_s0 | rd_sel_s1);
+    assign s_axi_bresp   = (wr_target_q == TGT_S0) ? m0_axi_bresp :
+                           (wr_target_q == TGT_S1) ? m1_axi_bresp : AXI_RESP_DECERR;
+
+    // Read Routing
+    wire [1:0] rd_tgt_eff   = rd_active_q ? rd_target_q : rd_sel_comb;
+    wire       rd_can_route = rd_active_q || s_axi_arvalid;
 
     assign m0_axi_araddr  = s_axi_araddr;
     assign m0_axi_arprot  = s_axi_arprot;
-    assign m0_axi_arvalid = s_axi_arvalid & rd_sel_s0;
-    assign m0_axi_rready  = s_axi_rready & rd_sel_s0;
+    assign m0_axi_arvalid = rd_can_route && !rd_ar_done_q && (rd_tgt_eff == TGT_S0) && s_axi_arvalid;
+    assign m0_axi_rready  = rd_active_q  && (rd_target_q == TGT_S0) && s_axi_rready;
 
     assign m1_axi_araddr  = s_axi_araddr;
     assign m1_axi_arprot  = s_axi_arprot;
-    assign m1_axi_arvalid = s_axi_arvalid & rd_sel_s1;
-    assign m1_axi_rready  = s_axi_rready & rd_sel_s1;
+    assign m1_axi_arvalid = rd_can_route && !rd_ar_done_q && (rd_tgt_eff == TGT_S1) && s_axi_arvalid;
+    assign m1_axi_rready  = rd_active_q  && (rd_target_q == TGT_S1) && s_axi_rready;
 
-    // Master Read Channel Feedback with DECERR handling
-    assign s_axi_arready  = rd_sel_s0 ? m0_axi_arready :
-                            rd_sel_s1 ? m1_axi_arready : 1'b1;
+    wire decerr_arready = !rd_ar_done_q && !rvalid_decerr_q;
 
-    assign s_axi_rvalid   = ~aresetn   ? 1'b0 :
-                            rd_sel_s0 ? m0_axi_rvalid  :
-                            rd_sel_s1 ? m1_axi_rvalid  : s_axi_arvalid;
+    assign s_axi_arready = (!rd_can_route || rd_ar_done_q) ? 1'b0 :
+                           (rd_tgt_eff == TGT_S0) ? m0_axi_arready :
+                           (rd_tgt_eff == TGT_S1) ? m1_axi_arready : decerr_arready;
 
-    assign s_axi_rdata    = rd_sel_s0 ? m0_axi_rdata   :
-                            rd_sel_s1 ? m1_axi_rdata   : {C_AXI_DATA_WIDTH{1'b0}};
+    assign s_axi_rvalid  = !rd_active_q ? 1'b0 :
+                           (rd_target_q == TGT_S0) ? m0_axi_rvalid :
+                           (rd_target_q == TGT_S1) ? m1_axi_rvalid : rvalid_decerr_q;
 
-    assign s_axi_rresp    = rd_sel_s0 ? m0_axi_rresp   :
-                            rd_sel_s1 ? m1_axi_rresp   : AXI_RESP_DECERR;
+    assign s_axi_rdata   = (rd_target_q == TGT_S0) ? m0_axi_rdata :
+                           (rd_target_q == TGT_S1) ? m1_axi_rdata : {C_AXI_DATA_WIDTH{1'b0}};
+
+    assign s_axi_rresp   = (rd_target_q == TGT_S0) ? m0_axi_rresp :
+                           (rd_target_q == TGT_S1) ? m1_axi_rresp : AXI_RESP_DECERR;
+
+    wire s_aw_fire = s_axi_awvalid && s_axi_awready;
+    wire s_w_fire  = s_axi_wvalid  && s_axi_wready;
+    wire s_b_fire  = s_axi_bvalid  && s_axi_bready;
+    wire s_ar_fire = s_axi_arvalid && s_axi_arready;
+    wire s_r_fire  = s_axi_rvalid  && s_axi_rready;
+
+    always @(posedge aclk or negedge aresetn) begin
+        if (!aresetn) begin
+            wr_active_q     <= 1'b0;
+            wr_target_q     <= TGT_S0;
+            wr_aw_done_q    <= 1'b0;
+            wr_w_done_q     <= 1'b0;
+            bvalid_decerr_q <= 1'b0;
+            rd_active_q     <= 1'b0;
+            rd_target_q     <= TGT_S0;
+            rd_ar_done_q    <= 1'b0;
+            rvalid_decerr_q <= 1'b0;
+        end else begin
+            // Write tracker
+            if (s_b_fire) begin
+                wr_active_q     <= 1'b0;
+                wr_aw_done_q    <= 1'b0;
+                wr_w_done_q     <= 1'b0;
+                bvalid_decerr_q <= 1'b0;
+            end else begin
+                if (!wr_active_q && (s_aw_fire || s_w_fire)) begin
+                    wr_active_q  <= 1'b1;
+                    wr_target_q  <= wr_sel_comb;
+                    wr_aw_done_q <= s_aw_fire;
+                    wr_w_done_q  <= s_w_fire;
+                    if ((wr_sel_comb == TGT_DECERR) && s_aw_fire && s_w_fire) begin
+                        bvalid_decerr_q <= 1'b1;
+                    end
+                end else if (wr_active_q) begin
+                    if (s_aw_fire) wr_aw_done_q <= 1'b1;
+                    if (s_w_fire)  wr_w_done_q  <= 1'b1;
+                    if ((wr_target_q == TGT_DECERR) && !bvalid_decerr_q &&
+                        (wr_aw_done_q || s_aw_fire) && (wr_w_done_q || s_w_fire)) begin
+                        bvalid_decerr_q <= 1'b1;
+                    end
+                end
+            end
+
+            // Read tracker
+            if (s_r_fire) begin
+                rd_active_q     <= 1'b0;
+                rd_ar_done_q    <= 1'b0;
+                rvalid_decerr_q <= 1'b0;
+            end else begin
+                if (!rd_active_q && s_ar_fire) begin
+                    rd_active_q  <= 1'b1;
+                    rd_target_q  <= rd_sel_comb;
+                    rd_ar_done_q <= 1'b1;
+                    if (rd_sel_comb == TGT_DECERR) begin
+                        rvalid_decerr_q <= 1'b1;
+                    end
+                end
+            end
+        end
+    end
 
 `ifndef SYNTHESIS
     axi_interconnect_sva #(
