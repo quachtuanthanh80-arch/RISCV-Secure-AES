@@ -59,8 +59,7 @@ def main() -> int:
     env["WAVES"] = args.waves
 
     # Legacy suites still bound to the removed Secure MAC RTL are not listed here until ported to AES
-    # (tracked in handoff/HANDOFF.md): benchmarks, redteam,
-    # uvm, run_xsim_uvm, mutate_rtl.
+    # (tracked in handoff/HANDOFF.md, G05): benchmarks, e2e, unit_model, uvm, sv_uvm, run_xsim_uvm.
     gates_cmd = ["wsl", "-d", "Ubuntu", "--", "bash", "/mnt/d/NCKH/tools/gates/run_phase3_gates.sh"]
 
     stage_a_pre = [
@@ -77,6 +76,7 @@ def main() -> int:
         ("5. Cocotb CPU-to-AXI Master Bridge Suite", py_cmd + [str(root_dir / "tb" / "cocotb" / "cpu_axi_bridge" / "run_tests.py")]),
         ("6. Cocotb AXI4-Lite Crossbar Interconnect Suite", py_cmd + [str(root_dir / "tb" / "cocotb" / "axi_interconnect" / "run_tests.py")]),
         ("6b. Cocotb SoC Integration: CPU drives dmem_axi + aes256_axi (FIPS-197 C.3, SW_ZEROIZE)", py_cmd + [str(root_dir / "tb" / "cocotb" / "top_module_axi" / "run_tests.py")]),
+        ("6c. CPU Redteam: ISS fuzz LAT 0/1/3 + open findings vs known_failing.txt", py_cmd + [str(root_dir / "tb" / "redteam" / "run_redteam.py")]),
     ]
 
     if not args.skip_heavy:
@@ -87,6 +87,11 @@ def main() -> int:
     stage_c_post = [
         ("8. Corner Case Verification Matrix Audit", py_cmd + [str(root_dir / "tools" / "check_corner_matrix.py")]),
     ]
+    if not args.skip_heavy:
+        # Sequential on purpose: the hazard-unit mutants rebuild the same redteam CPU simulator as step 6c.
+        stage_c_post.append(
+            ("9. RTL Mutation Campaign (hazard, ALU, AES via Gate 2/3, bridge; kill rate >= 90%)", py_cmd + [str(root_dir / "tools" / "mutate_rtl.py")]),
+        )
 
     print(f"Running Verification Regression (jobs={args.jobs}, sim={args.sim}, waves={args.waves}, skip_heavy={args.skip_heavy})")
 
