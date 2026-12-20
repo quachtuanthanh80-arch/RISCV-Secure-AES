@@ -2,6 +2,7 @@
 // Gate 5 Hybrid Fault Injection & Latent Self-Test campaign for aes256_axi (CFG_MODE=0/1/2).
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -22,8 +23,12 @@
 #define TEST_CFG_MODE 1
 #endif
 
-static constexpr uint32_t SEED = 20260405u;
-static constexpr int TRIALS_PER_CELL = 200;
+static constexpr uint32_t DEFAULT_SEED = 20260405u;
+static constexpr int HANG_CYCLE_LIMIT = 50;
+static constexpr int MIN_EFF_ZERO_SDC = 300;
+static constexpr double WILSON_Z95 = 1.959963984540054;
+static constexpr double MAX_CI_LIMIT = 0.01;
+static constexpr int MAX_RAW_TRIALS_PER_CELL = 50000;
 
 static constexpr uint32_t AES_BASE     = 0x80000000u;
 static constexpr uint32_t REG_KEY0     = AES_BASE + 0x00u;
@@ -99,11 +104,49 @@ struct CellStats {
     int zeroized_alerted = 0;
     int sdc = 0;
     int masked_benign = 0;
+    int hang = 0;
     int intra_mbu_total = 0;
     int intra_mbu_sdc = 0;
     int inter_mbu_total = 0;
     int inter_mbu_sdc = 0;
 };
+
+struct CiResult {
+    double lo = 0.0;
+    double hi = 1.0;
+    double half_width = 1.0;
+    std::string method;
+    bool met = false;
+};
+
+static CiResult compute_sdc_ci(int sdc, int n) {
+    CiResult r;
+    if (n <= 0) {
+        r.method = "insufficient";
+        r.met = false;
+        return r;
+    }
+    if (sdc == 0) {
+        r.lo = 0.0;
+        r.hi = std::min(1.0, 3.0 / static_cast<double>(n));
+        r.half_width = r.hi;
+        r.method = "rule_of_three_95";
+        r.met = (n >= MIN_EFF_ZERO_SDC) && ((3.0 / static_cast<double>(n)) <= (MAX_CI_LIMIT + 1e-12));
+        return r;
+    }
+    double dn = static_cast<double>(n);
+    double p = static_cast<double>(sdc) / dn;
+    double z2 = WILSON_Z95 * WILSON_Z95;
+    double denom = 1.0 + z2 / dn;
+    double center = (p + z2 / (2.0 * dn)) / denom;
+    double hw = (WILSON_Z95 / denom) * std::sqrt((p * (1.0 - p)) / dn + z2 / (4.0 * dn * dn));
+    r.lo = std::max(0.0, center - hw);
+    r.hi = std::min(1.0, center + hw);
+    r.half_width = hw;
+    r.method = "wilson_95";
+    r.met = (n >= MIN_EFF_ZERO_SDC) && (hw <= (MAX_CI_LIMIT + 1e-12));
+    return r;
+}
 
 struct LatentResult {
     std::string group;
@@ -355,7 +398,8 @@ static int submod_width(Submod s) {
     return 0;
 }
 
-static void run_trial(FiHarness& tb, const Vec& v, Submod sm, FModel fm, std::mt19937& rng, CellStats& st) {
+static void run_trial(FiHarness& tb, const Vec& v, Submod sm, FModel fm, std::mt19937& rng,
+                      CellStats& st, uint32_t seed, std::ofstream& csv_ofs) {
     st.total++;
     tb.reset(3);
     tb.load_vec(v);
@@ -367,10 +411,6 @@ static void run_trial(FiHarness& tb, const Vec& v, Submod sm, FModel fm, std::mt
     int target_round = std::uniform_int_distribution<int>(1, 13)(rng);
 
     bool is_intra_mbu = (fm == FModel::MBU2) && ((b0 / 8) == ((b0 + 1) / 8));
-    if (fm == FModel::MBU2) {
-        if (is_intra_mbu) st.intra_mbu_total++;
-        else st.inter_mbu_total++;
-    }
 
     auto apply_sa_regs = [&](Submod target) {
         if (target == Submod::KEY_REGS) {
@@ -427,6 +467,8 @@ static void run_trial(FiHarness& tb, const Vec& v, Submod sm, FModel fm, std::mt
     bool retry_dout_was_zero = true;
     bool alert_seen = false;
     bool injected = false;
+    bool finished = false;
+    int inj_cycle = -1;
 
     // Pre-START fault injection for KEY_REGS / DIN_REGS
     if (sm == Submod::KEY_REGS || sm == Submod::DIN_REGS) {
@@ -445,6 +487,7 @@ static void run_trial(FiHarness& tb, const Vec& v, Submod sm, FModel fm, std::mt
                                                       : rp->aes256_axi__DOT__din_regs[3 - (b0 / 32)];
             fault_mutated_value = (old_w != new_w);
         }
+        inj_cycle = 0;
         injected = true;
         tb.dut.eval();
     }
@@ -467,7 +510,7 @@ static void run_trial(FiHarness& tb, const Vec& v, Submod sm, FModel fm, std::mt
     tb.pulse_start_direct(true);
 
     // Cycle through encryption and inject at target round/state
-    for (int cyc = 0; cyc < 50; ++cyc) {
+    for (int cyc = 0; cyc < HANG_CYCLE_LIMIT; ++cyc) {
         uint8_t st_fsm = rp->aes256_axi__DOT__u_aes_core__DOT__fsm_state_q;
         uint8_t rcnt   = rp->aes256_axi__DOT__u_aes_core__DOT__round_cnt_q;
 
@@ -475,13 +518,22 @@ static void run_trial(FiHarness& tb, const Vec& v, Submod sm, FModel fm, std::mt
         if (fm == FModel::SA01 && (st_fsm == 2 || st_fsm == 3)) {
             if (sm == Submod::SBOX && st_fsm == 2) {
                 bool raw_b = get_bit_wdata(rp->aes256_axi__DOT__u_aes_core__DOT__sb_out, b0);
-                if (raw_b != (sa_val != 0)) fault_mutated_value = true;
+                if (raw_b != (sa_val != 0)) {
+                    if (!fault_mutated_value) inj_cycle = cyc;
+                    fault_mutated_value = true;
+                }
             } else if (sm == Submod::MIXCOL && st_fsm == 2) {
                 bool raw_b = get_bit_wdata(rp->aes256_axi__DOT__u_aes_core__DOT__mc_out, b0);
-                if (raw_b != (sa_val != 0)) fault_mutated_value = true;
+                if (raw_b != (sa_val != 0)) {
+                    if (!fault_mutated_value) inj_cycle = cyc;
+                    fault_mutated_value = true;
+                }
             } else if (sm == Submod::KEYSCHED && st_fsm == 2) {
                 bool raw_b = get_bit_wdata(rp->aes256_axi__DOT__u_aes_core__DOT__ks_next, b0);
-                if (raw_b != (sa_val != 0)) fault_mutated_value = true;
+                if (raw_b != (sa_val != 0)) {
+                    if (!fault_mutated_value) inj_cycle = cyc;
+                    fault_mutated_value = true;
+                }
             }
         }
 
@@ -497,6 +549,7 @@ static void run_trial(FiHarness& tb, const Vec& v, Submod sm, FModel fm, std::mt
             else hit = (st_fsm == 2 && rcnt == target_round); // ST_ROUND
 
             if (hit) {
+                inj_cycle = cyc;
                 if (sm == Submod::SBOX || sm == Submod::MIXCOL || sm == Submod::KEYSCHED) {
                     if (sm == Submod::SBOX) {
                         set_bit_wdata(rp->aes256_axi__DOT__u_aes_core__DOT__fi_sbox_xor, b0);
@@ -561,9 +614,11 @@ static void run_trial(FiHarness& tb, const Vec& v, Submod sm, FModel fm, std::mt
         }
         if (rp->aes256_axi__DOT__core_fault_alert) {
             alert_seen = true;
+            finished = true;
             break;
         }
         if (rp->aes256_axi__DOT__core_done && !rp->aes256_axi__DOT__core_busy) {
+            finished = true;
             break;
         }
     }
@@ -574,33 +629,61 @@ static void run_trial(FiHarness& tb, const Vec& v, Submod sm, FModel fm, std::mt
         return;
     }
 
+    if (fm == FModel::MBU2) {
+        if (is_intra_mbu) st.intra_mbu_total++;
+        else st.inter_mbu_total++;
+    }
+
     uint32_t got[4];
     tb.read_dout(got);
     uint32_t status = tb.axi_read(REG_STATUS);
     bool ct_ok = (got[0] == v.ct[0] && got[1] == v.ct[1] && got[2] == v.ct[2] && got[3] == v.ct[3]);
     bool dout_zero = (got[0] == 0u && got[1] == 0u && got[2] == 0u && got[3] == 0u);
+    bool ffs_zero = tb.all_secret_ffs_zero();
+    int irq_val = static_cast<int>(tb.dut.irq);
 
     tb.clear_all_fi();
 
-    if (alert_seen || (status & STAT_ALERT)) {
-        if (dout_zero && (status & STAT_ZEROIZED) && tb.dut.irq == 1 && tb.all_secret_ffs_zero()) {
+    const char* outcome = "SDC";
+    if (!finished) {
+        st.hang++;
+        outcome = "HANG";
+    } else if (alert_seen || (status & STAT_ALERT)) {
+        if (dout_zero && (status & STAT_ZEROIZED) && irq_val == 1 && ffs_zero) {
             st.zeroized_alerted++;
+            outcome = "DETECTED_ZEROIZED";
         } else {
             st.sdc++;
+            outcome = "SDC";
             if (fm == FModel::MBU2) { if (is_intra_mbu) st.intra_mbu_sdc++; else st.inter_mbu_sdc++; }
         }
     } else if (retry_seen || (status & STAT_RETRY)) {
         if (ct_ok && retry_dout_was_zero) {
             st.recovered++;
+            outcome = "DETECTED_RECOVERED";
         } else {
             st.sdc++;
+            outcome = "SDC";
             if (fm == FModel::MBU2) { if (is_intra_mbu) st.intra_mbu_sdc++; else st.inter_mbu_sdc++; }
         }
     } else if (ct_ok) {
         st.masked_benign++;
+        outcome = "MASKED";
     } else {
         st.sdc++;
+        outcome = "SDC";
         if (fm == FModel::MBU2) { if (is_intra_mbu) st.intra_mbu_sdc++; else st.inter_mbu_sdc++; }
+    }
+
+    if (csv_ofs.is_open()) {
+        const char* csv_model = (fm == FModel::SA01) ? (sa_val == 0 ? "SA0" : "SA1") : fmodel_name(fm);
+        int retry_col = (retry_seen || ((status & STAT_RETRY) != 0u)) ? 1 : 0;
+        int alert_col = (alert_seen || ((status & STAT_ALERT) != 0u)) ? 1 : 0;
+        int zero_col  = (((status & STAT_ZEROIZED) != 0u) && ffs_zero) ? 1 : 0;
+        int match_col = ct_ok ? 1 : 0;
+        csv_ofs << seed << "," << TEST_CFG_MODE << "," << csv_model << "," << submod_name(sm)
+                << "," << b0 << "," << inj_cycle << "," << outcome << "," << retry_col
+                << "," << alert_col << "," << zero_col << "," << irq_val << "," << match_col << "\n";
     }
 }
 
@@ -773,8 +856,39 @@ static std::vector<LatentResult> run_latent_selftest(FiHarness& tb, const Vec& v
 
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
-    std::string vec_path = (argc > 1) ? argv[1] : "sim_build/phase3/gate2_vectors.txt";
-    std::string json_path = (argc > 2) ? argv[2] : ("reports/phase4/gate5_fi_cfg" + std::to_string(TEST_CFG_MODE) + ".json");
+    std::string vec_path = "sim_build/phase3/gate2_vectors.txt";
+    std::string json_path = "reports/phase4/gate5_fi_cfg" + std::to_string(TEST_CFG_MODE) + ".json";
+    std::string csv_path = "reports/phase4/fi_cfg" + std::to_string(TEST_CFG_MODE) + ".csv";
+    uint32_t seed = DEFAULT_SEED;
+    int trials_arg = 0; // 0 = auto formula mode
+
+    if (const char* env_trials = std::getenv("GATE5_TRIALS")) {
+        if (env_trials[0] != '\0') trials_arg = std::atoi(env_trials);
+    }
+
+    int pos_idx = 0;
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        if (a == "--vectors" && i + 1 < argc) {
+            vec_path = argv[++i];
+        } else if (a == "--json" && i + 1 < argc) {
+            json_path = argv[++i];
+        } else if (a == "--csv" && i + 1 < argc) {
+            csv_path = argv[++i];
+        } else if (a == "--trials" && i + 1 < argc) {
+            trials_arg = std::atoi(argv[++i]);
+        } else if (a == "--seed" && i + 1 < argc) {
+            seed = static_cast<uint32_t>(std::stoul(argv[++i]));
+        } else if (a.rfind("--", 0) == 0) {
+            std::cerr << "ERROR: unknown flag " << a << "\n";
+            return 2;
+        } else {
+            if (pos_idx == 0) vec_path = a;
+            else if (pos_idx == 1) json_path = a;
+            else if (pos_idx == 2) csv_path = a;
+            pos_idx++;
+        }
+    }
 
     auto vecs = load_vectors(vec_path);
     if (vecs.empty()) {
@@ -782,11 +896,24 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    std::mt19937 rng(SEED + static_cast<uint32_t>(TEST_CFG_MODE) * 1000u);
+    std::ofstream csv_ofs(csv_path);
+    if (!csv_ofs) {
+        std::cerr << "ERROR: cannot open CSV output " << csv_path << "\n";
+        return 2;
+    }
+    csv_ofs << "seed,cfg,model,target,bit,cycle,outcome,retry_occurred,fault_alert,zeroized,irq,dout_match\n";
+
+    std::mt19937 rng(seed + static_cast<uint32_t>(TEST_CFG_MODE) * 1000u);
     FiHarness tb;
 
+    const std::string ci_formula =
+        "SDC=0: rule_of_three 95% UB=3/n<=1% (n>=300); SDC>0: wilson 95% half-width z*sqrt(p(1-p)/n+z^2/(4n^2))/(1+z^2/n)<=1% (z=1.96)";
     std::cout << "GATE5_START cfg_mode=" << TEST_CFG_MODE
-              << " seed=" << SEED << " trials_per_cell=" << TRIALS_PER_CELL << "\n";
+              << " seed=" << seed
+              << " trials_mode=" << (trials_arg > 0 ? ("fixed_" + std::to_string(trials_arg)) : "auto_ci95_1pct")
+              << " hang_cycle_limit=" << HANG_CYCLE_LIMIT << "\n";
+    std::cout << "CI_FORMULA: " << ci_formula << "\n";
+    std::cout << "CSV_PATH: " << csv_path << "\n";
 
     // Part B: Explicit Hybrid Policy tests
     bool hybrid_ok = test_hybrid_policy(tb, vecs[0]);
@@ -800,36 +927,72 @@ int main(int argc, char** argv) {
     std::vector<FModel> fms = {FModel::SEU, FModel::SA01, FModel::MBU2};
 
     std::map<std::pair<std::string, std::string>, CellStats> table;
+    std::map<std::pair<std::string, std::string>, CiResult> ci_table;
     int single_bit_sdc = 0;
-    std::cout << "\nSubmodule      | FaultModel | EffTrials (no-op) | Recovered | Zeroized | SDC | Masked | DC_SPF\n";
-    std::cout << "---------------+------------+-------------------+-----------+----------+-----+--------+-------\n";
+    int single_bit_hang = 0;
+    bool all_ci_met = true;
+
+    std::cout << "\nSubmodule      | FaultModel |   n (no-op) | Rec | Zero | SDC | Mask | Hang |   SDC% | SDC 95% CI                | DC_SPF\n";
+    std::cout << "---------------+------------+-------------+-----+------+-----+------+------+--------+---------------------------+-------\n";
 
     for (Submod sm : sms) {
         for (FModel fm : fms) {
             CellStats cs;
-            for (int t = 0; t < TRIALS_PER_CELL; ++t) {
-                const Vec& v = vecs[t % vecs.size()];
-                run_trial(tb, v, sm, fm, rng, cs);
+            CiResult ci;
+            int idx = 0;
+            while (cs.total < MAX_RAW_TRIALS_PER_CELL) {
+                const Vec& v = vecs[idx % vecs.size()];
+                run_trial(tb, v, sm, fm, rng, cs, seed, csv_ofs);
+                idx++;
+                int eff = cs.total - cs.no_op;
+                if (trials_arg > 0) {
+                    if (eff >= trials_arg) break;
+                } else {
+                    if (eff >= MIN_EFF_ZERO_SDC) {
+                        ci = compute_sdc_ci(cs.sdc, eff);
+                        if (ci.met) break;
+                    }
+                }
             }
             int eff = cs.total - cs.no_op;
-            int dangerous = cs.recovered + cs.zeroized_alerted + cs.sdc;
+            ci = compute_sdc_ci(cs.sdc, eff);
+            if (trials_arg == 0 && !ci.met) all_ci_met = false;
+            int dangerous = cs.recovered + cs.zeroized_alerted + cs.sdc + cs.hang;
             double dc = dangerous > 0 ? 100.0 * (cs.recovered + cs.zeroized_alerted) / dangerous : 100.0;
+            double sdc_pct = eff > 0 ? 100.0 * cs.sdc / eff : 0.0;
+
+            std::ostringstream ciss;
+            if (cs.sdc == 0) {
+                ciss << "Ro3 UB<=" << std::fixed << std::setprecision(2) << (ci.hi * 100.0) << "%";
+            } else {
+                ciss << "W[" << std::fixed << std::setprecision(2) << (ci.lo * 100.0) << ","
+                     << (ci.hi * 100.0) << "]% (+-" << (ci.half_width * 100.0) << "%)";
+            }
+
             std::cout << std::left << std::setw(14) << submod_name(sm) << " | "
                       << std::setw(10) << fmodel_name(fm) << " | "
-                      << std::right << std::setw(4) << eff << " (" << std::setw(3) << cs.no_op << ")        | "
-                      << std::setw(9) << cs.recovered << " | "
-                      << std::setw(8) << cs.zeroized_alerted << " | "
+                      << std::right << std::setw(4) << eff << " (" << std::setw(4) << cs.no_op << ") | "
+                      << std::setw(3) << cs.recovered << " | "
+                      << std::setw(4) << cs.zeroized_alerted << " | "
                       << std::setw(3) << cs.sdc << " | "
-                      << std::setw(6) << cs.masked_benign << " | "
-                      << std::fixed << std::setprecision(2) << std::setw(6) << dc << "%\n";
+                      << std::setw(4) << cs.masked_benign << " | "
+                      << std::setw(4) << cs.hang << " | "
+                      << std::fixed << std::setprecision(2) << std::setw(5) << sdc_pct << "% | "
+                      << std::left << std::setw(25) << ciss.str() << " | "
+                      << std::right << std::setw(6) << dc << "%\n";
             if (fm == FModel::MBU2 && (cs.intra_mbu_sdc > 0 || cs.inter_mbu_sdc > 0)) {
                 std::cout << "    (MBU breakdown: intra_byte=" << cs.intra_mbu_sdc << "/" << cs.intra_mbu_total
                           << " SDC, inter_byte=" << cs.inter_mbu_sdc << "/" << cs.inter_mbu_total << " SDC)\n";
             }
             table[{submod_name(sm), fmodel_name(fm)}] = cs;
-            if (fm != FModel::MBU2) single_bit_sdc += cs.sdc;
+            ci_table[{submod_name(sm), fmodel_name(fm)}] = ci;
+            if (fm != FModel::MBU2) {
+                single_bit_sdc += cs.sdc;
+                single_bit_hang += cs.hang;
+            }
         }
     }
+    csv_ofs.close();
 
     // Part C: Latent Fault Self-Test campaign
     auto lat_res = run_latent_selftest(tb, vecs[0]);
@@ -858,8 +1021,12 @@ int main(int argc, char** argv) {
     std::ofstream jfs(json_path);
     jfs << "{\n";
     jfs << "  \"cfg_mode\": " << TEST_CFG_MODE << ",\n";
-    jfs << "  \"seed\": " << SEED << ",\n";
-    jfs << "  \"trials_per_cell\": " << TRIALS_PER_CELL << ",\n";
+    jfs << "  \"seed\": " << seed << ",\n";
+    jfs << "  \"trials_mode\": \"" << (trials_arg > 0 ? ("fixed_" + std::to_string(trials_arg)) : "auto_ci95_1pct") << "\",\n";
+    jfs << "  \"hang_cycle_limit\": " << HANG_CYCLE_LIMIT << ",\n";
+    jfs << "  \"ci_formula\": \"" << ci_formula << "\",\n";
+    jfs << "  \"all_ci_met\": " << (all_ci_met ? "true" : "false") << ",\n";
+    jfs << "  \"csv_path\": \"" << csv_path << "\",\n";
     jfs << "  \"hybrid_policy_pass\": " << (hybrid_ok ? "true" : "false") << ",\n";
     jfs << "  \"cells\": [\n";
     bool first = true;
@@ -867,17 +1034,25 @@ int main(int argc, char** argv) {
         if (!first) jfs << ",\n";
         first = false;
         const auto& cs = kv.second;
+        const auto& ci = ci_table[kv.first];
         int eff = cs.total - cs.no_op;
-        int dangerous = cs.recovered + cs.zeroized_alerted + cs.sdc;
+        int dangerous = cs.recovered + cs.zeroized_alerted + cs.sdc + cs.hang;
         double dc = dangerous > 0 ? 100.0 * (cs.recovered + cs.zeroized_alerted) / dangerous : 100.0;
+        double sdc_pct = eff > 0 ? 100.0 * cs.sdc / eff : 0.0;
         jfs << "    {\"submodule\": \"" << kv.first.first << "\", \"fault_model\": \"" << kv.first.second
             << "\", \"total\": " << cs.total << ", \"no_op\": " << cs.no_op
             << ", \"eff_trials\": " << eff << ", \"recovered\": " << cs.recovered
             << ", \"zeroized_alerted\": " << cs.zeroized_alerted << ", \"sdc\": " << cs.sdc
-            << ", \"masked_benign\": " << cs.masked_benign
+            << ", \"masked_benign\": " << cs.masked_benign << ", \"hang\": " << cs.hang
             << ", \"intra_mbu_total\": " << cs.intra_mbu_total << ", \"intra_mbu_sdc\": " << cs.intra_mbu_sdc
             << ", \"inter_mbu_total\": " << cs.inter_mbu_total << ", \"inter_mbu_sdc\": " << cs.inter_mbu_sdc
-            << ", \"dc_spf_pct\": " << std::fixed << std::setprecision(4) << dc << "}";
+            << ", \"sdc_pct\": " << std::fixed << std::setprecision(4) << sdc_pct
+            << ", \"sdc_ci_lo_pct\": " << (ci.lo * 100.0)
+            << ", \"sdc_ci_hi_pct\": " << (ci.hi * 100.0)
+            << ", \"sdc_ci_half_pct\": " << (ci.half_width * 100.0)
+            << ", \"ci_method\": \"" << ci.method
+            << "\", \"ci_met\": " << (ci.met ? "true" : "false")
+            << ", \"dc_spf_pct\": " << dc << "}";
     }
     jfs << "\n  ],\n";
     jfs << "  \"latent\": {\n";
@@ -897,15 +1072,19 @@ int main(int argc, char** argv) {
     jfs << "\n    }\n  }\n}\n";
     jfs.close();
 
-    // Gate check: CFG=0 is baseline (expected to show SDC), CFG=1,2 must satisfy hybrid policy & DC_MPF_L >= 95%
+    // Gate check: CFG=0 is baseline (expected to show SDC), CFG=1,2 must satisfy hybrid policy, 0 SB-SDC/HANG & DC_MPF_L >= 95%
     if (TEST_CFG_MODE == 0) {
-        std::cout << "TB_RESULT: GATE5_BASELINE_DONE\n";
-        return 0;
+        bool base_ok = (trials_arg > 0) || all_ci_met;
+        std::cout << "CI_MET=" << (all_ci_met ? "PASS" : "FAIL") << "\n";
+        std::cout << "TB_RESULT: " << (base_ok ? "GATE5_BASELINE_DONE" : "GATE5_BASELINE_CI_FAIL") << "\n";
+        return base_ok ? 0 : 1;
     }
-    // Gate 5 requires 0% SDC for every single-bit fault (SEU, SA0/SA1) in hardened/DMR configs;
+    // Gate 5 requires 0% SDC and 0 HANG for every single-bit fault (SEU, SA0/SA1) in hardened/DMR configs;
     // 2-bit MBU SDC is reported as a known limitation and is not part of the pass criterion.
-    std::cout << "SINGLE_BIT_SDC total=" << single_bit_sdc << "\n";
-    bool pass = hybrid_ok && (dc_mpf_l >= 95.0) && (single_bit_sdc == 0);
+    std::cout << "SINGLE_BIT_SDC total=" << single_bit_sdc << " SINGLE_BIT_HANG total=" << single_bit_hang
+              << " CI_MET=" << (all_ci_met ? "PASS" : "FAIL") << "\n";
+    bool pass = hybrid_ok && (dc_mpf_l >= 95.0) && (single_bit_sdc == 0) && (single_bit_hang == 0) &&
+                ((trials_arg > 0) || all_ci_met);
     std::cout << "TB_RESULT: " << (pass ? "GATE5_PASS" : "GATE5_FAIL") << "\n";
     return pass ? 0 : 1;
 }
