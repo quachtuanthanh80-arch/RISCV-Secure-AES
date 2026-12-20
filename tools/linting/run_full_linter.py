@@ -11,6 +11,11 @@ import os
 from pathlib import Path
 import pyslang
 
+# pyslang >= 11 moved these classes into submodules; resolve them once for both layouts.
+SyntaxTree = getattr(pyslang, "SyntaxTree", None) or pyslang.syntax.SyntaxTree
+Compilation = getattr(pyslang, "Compilation", None) or pyslang.ast.Compilation
+PreprocessorOptions = getattr(pyslang, "PreprocessorOptions", None) or pyslang.parsing.PreprocessorOptions
+
 workspace = Path(__file__).resolve().parent.parent.parent
 
 
@@ -58,7 +63,7 @@ def run_linter():
     for f in all_project_files:
         rel_path = f.relative_to(workspace)
         try:
-            tree = pyslang.SyntaxTree.fromFile(str(f))
+            tree = SyntaxTree.fromFile(str(f))
             diags = [d for d in tree.diagnostics if d.isError()]
             warn_diags = [d for d in tree.diagnostics if not d.isError()]
             warnings += len(warn_diags)
@@ -81,10 +86,10 @@ def run_linter():
     def elaborate_target(name, file_list, defines=None):
         nonlocal errors, warnings
         print(f"\n--- Checking Target: {name} ---")
-        comp = pyslang.Compilation()
+        comp = Compilation()
         bag = pyslang.Bag()
         if defines:
-            po = pyslang.PreprocessorOptions()
+            po = PreprocessorOptions()
             po.predefines = defines
             bag.preprocessorOptions = po
 
@@ -94,7 +99,7 @@ def run_linter():
                 print(f"[ERROR] File does not exist: {fn}", file=sys.stderr)
                 errors += 1
                 continue
-            comp.addSyntaxTree(pyslang.SyntaxTree.fromFile(str(fn), sm, bag))
+            comp.addSyntaxTree(SyntaxTree.fromFile(str(fn), sm, bag))
 
         diags = comp.getAllDiagnostics()
         err_diags = [d for d in diags if d.isError()]
