@@ -59,12 +59,13 @@ def main() -> int:
     env["WAVES"] = args.waves
 
     # Legacy suites still bound to the removed Secure MAC RTL are not listed here until ported to AES
-    # (tracked in handoff/HANDOFF.md): riscv_isa, run_sv_tb, cocotb top_module_axi, benchmarks, redteam,
-    # uvm, run_xsim_uvm, linting/run_full_linter, mutate_rtl.
+    # (tracked in handoff/HANDOFF.md): riscv_isa, cocotb top_module_axi, benchmarks, redteam,
+    # uvm, run_xsim_uvm, mutate_rtl.
     gates_cmd = ["wsl", "-d", "Ubuntu", "--", "bash", "/mnt/d/NCKH/tools/gates/run_phase3_gates.sh"]
 
     stage_a_pre = [
         ("0. Runner Gate Integrity Verification (check_gate)", py_cmd + [str(root_dir / "tools" / "check_gate.py")]),
+        ("1a. PySlang RTL Linter & Elaboration Check", py_cmd + [str(root_dir / "tools" / "linting" / "run_full_linter.py")]),
         ("1. Gate 2B firmware build + size/ISA audit (RV32I -O2)", py_cmd + [str(root_dir / "sw" / "build_bench.py")]),
         ("2. Gate 1/2/2B/3 Verilator lint, FIPS-197 golden, firmware bench, AXI negative", gates_cmd + ["all"]),
     ]

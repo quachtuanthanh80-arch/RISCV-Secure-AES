@@ -47,11 +47,7 @@ def run_linter():
             print(f"[ERROR] Missing file in synth.f: {f}", file=sys.stderr)
             errors += 1
 
-    # Also include standalone sv testbenches
-    sv_tb_dir = workspace / "tb" / "sv_tb"
-    sv_tb_files = sorted(list(sv_tb_dir.glob("*.sv"))) if sv_tb_dir.exists() else []
-
-    all_project_files = sorted(list(set(sim_files + synth_files + sv_tb_files)))
+    all_project_files = sorted(list(set(sim_files + synth_files)))
     print(f"Total project files to check: {len(all_project_files)}\n")
 
     # Phase 1: Isolated Syntax & Local Parse Check
@@ -120,30 +116,11 @@ def run_linter():
     # 2. top_module_axi in Synthesis Mode (+define+SYNTHESIS)
     elaborate_target("2. top_module_axi (Synthesis Mode)", synth_files, defines=["SYNTHESIS"])
 
-    # 3. top_module in Simulation Mode
-    top_sim = [f for f in sim_files if "axi" not in f.name and "dmem_axi" not in f.name]
-    elaborate_target("3. top_module (Simulation Mode)", top_sim, defines=None)
-
-    # 4. top_module in Synthesis Mode
-    top_synth = [f for f in synth_files if "axi" not in f.name and "dmem_axi" not in f.name]
-    elaborate_target("4. top_module (Synthesis Mode)", top_synth, defines=["SYNTHESIS"])
-
-    # 5. alu_top standalone
-    elaborate_target("5. alu_top Standalone", [
-        workspace / "rtl" / "top" / "alu_top.sv",
-        workspace / "rtl" / "cpu" / "alu.sv",
-        workspace / "rtl" / "cpu" / "control_unit.sv",
-    ])
-
-    # 6. tb_secure_mac testbench
-    elaborate_target("6. tb_secure_mac Testbench", [
-        workspace / "rtl" / "security" / "rst_glitch_filter.sv",
-        workspace / "rtl" / "mac" / "secure_mac_sva.sv",
-        workspace / "rtl" / "mac" / "ewma_tracker_sva.sv",
-        workspace / "rtl" / "mac" / "ewma_tracker.sv",
-        workspace / "rtl" / "mac" / "secure_mac.v",
-        workspace / "tb" / "sv_tb" / "tb_secure_mac.sv",
-    ])
+    # 3-4. aes256_axi IP standalone, with and without the FI_CTRL demo register
+    aes_files = [f for f in synth_files if f.parent.name == "aes"]
+    elaborate_target("3. aes256_axi IP (Synthesis Mode)", aes_files, defines=["SYNTHESIS"])
+    elaborate_target("4. aes256_axi IP (Synthesis Mode, ENABLE_FI_DEMO)", aes_files,
+                     defines=["SYNTHESIS", "ENABLE_FI_DEMO"])
 
     print("\n" + "=" * 80)
     print(f"LINTER SUMMARY: {errors} Errors, {warnings} Warnings")

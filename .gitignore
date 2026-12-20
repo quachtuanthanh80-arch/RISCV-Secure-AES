@@ -120,3 +120,6 @@ synth/fpga_reports/
 tools/ml_analysis/data/
 tools/ml_analysis/models/
 
+
+# Generated Vivado GUI projects (recreate with synth/scripts/create_vivado_project.tcl)
+synth/vivado_project/
