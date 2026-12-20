@@ -1,258 +1,203 @@
 """
-Cocotb Verification Suite for cpu_to_axi_master Bridge Module
-Validates:
-1. Single Read & Write transactions with 0-latency slave
-2. Slow Slave Write backpressure (delayed AWREADY, WREADY, BVALID) & CPU stall hold
-3. Slow Slave Read backpressure (delayed ARREADY, RVALID) & data capture
-4. Back-to-back alternating read/write bursts
-5. Idle state correctness
+Cocotb suite for cpu_to_axi_master (registered CPU-to-AXI4-Lite master bridge).
+The CPU side holds mem_valid/mem_addr/mem_write/mem_wdata stable until the edge that samples mem_ready
+(cpu_to_axi_master_sva stability rule); the AXI side is a reactive slave model with configurable READY stalls
+and B/R latency. Each cycle samples pre-edge values at the falling edge and drives 1 ns after the rising edge.
 """
 
 import random
-from pathlib import Path
+
 import cocotb
-from cocotb.triggers import RisingEdge, Timer, ClockCycles
 from cocotb.clock import Clock
-from cocotb_tools.runner import get_runner
+from cocotb.triggers import FallingEdge, ReadOnly, RisingEdge, Timer
+
+TIMEOUT_CYCLES = 60
 
 
-async def reset_dut(dut):
-    dut.rst_n.value = 0
-    dut.mem_addr.value = 0
-    dut.mem_write.value = 0
-    dut.mem_wdata.value = 0
-    dut.mem_valid.value = 0
-    dut.m_axi_awready.value = 0
-    dut.m_axi_wready.value = 0
-    dut.m_axi_bresp.value = 0
-    dut.m_axi_bvalid.value = 0
-    dut.m_axi_arready.value = 0
-    dut.m_axi_rdata.value = 0
-    dut.m_axi_rresp.value = 0
-    dut.m_axi_rvalid.value = 0
+async def sample_cycle(dut):
+    await FallingEdge(dut.clk)
+    await ReadOnly()
 
-    await ClockCycles(dut.clk, 5)
-    dut.rst_n.value = 1
+
+async def next_cycle(dut):
     await RisingEdge(dut.clk)
+    await Timer(1, unit="ns")
+
+
+class AxiSlave:
+    """AXI4-Lite slave memory on the bridge's m_axi port."""
+
+    def __init__(self, dut, aw_stall=0, w_stall=0, ar_stall=0, resp_lat=0):
+        self.dut = dut
+        self.aw_stall, self.w_stall, self.ar_stall, self.resp_lat = aw_stall, w_stall, ar_stall, resp_lat
+        self.mem = {}
+        self.writes = []
+        self.reads = []
+        self.max_outstanding = 0
+
+    def reset_outputs(self):
+        d = self.dut
+        for s in (d.m_axi_awready, d.m_axi_wready, d.m_axi_bvalid, d.m_axi_arready, d.m_axi_rvalid):
+            s.value = 0
+        d.m_axi_bresp.value = 0
+        d.m_axi_rresp.value = 0
+        d.m_axi_rdata.value = 0
+
+    async def run(self):
+        d = self.dut
+        aw = w = ar = None
+        aw_wait = w_wait = ar_wait = 0
+        b_delay = r_delay = None
+        while True:
+            await sample_cycle(d)
+            awv, wv, arv = int(d.m_axi_awvalid.value), int(d.m_axi_wvalid.value), int(d.m_axi_arvalid.value)
+            aw_fire = awv and int(d.m_axi_awready.value)
+            w_fire = wv and int(d.m_axi_wready.value)
+            ar_fire = arv and int(d.m_axi_arready.value)
+            b_fire = int(d.m_axi_bvalid.value) and int(d.m_axi_bready.value)
+            r_fire = int(d.m_axi_rvalid.value) and int(d.m_axi_rready.value)
+            awaddr, wdata, wstrb = int(d.m_axi_awaddr.value), int(d.m_axi_wdata.value), int(d.m_axi_wstrb.value)
+            araddr = int(d.m_axi_araddr.value)
+            self.max_outstanding = max(self.max_outstanding, (awv or wv) + arv)
+            await next_cycle(d)
+
+            if aw_fire:
+                aw = awaddr
+            if w_fire:
+                w = (wdata, wstrb)
+            if ar_fire:
+                ar = araddr
+            if b_fire:
+                d.m_axi_bvalid.value = 0
+            if r_fire:
+                d.m_axi_rvalid.value = 0
+
+            aw_wait = aw_wait + 1 if (awv and aw is None and not aw_fire) else 0
+            w_wait = w_wait + 1 if (wv and w is None and not w_fire) else 0
+            ar_wait = ar_wait + 1 if (arv and ar is None and not ar_fire) else 0
+            d.m_axi_awready.value = int(awv and aw is None and not aw_fire and aw_wait >= self.aw_stall)
+            d.m_axi_wready.value = int(wv and w is None and not w_fire and w_wait >= self.w_stall)
+            d.m_axi_arready.value = int(arv and ar is None and not ar_fire and ar_wait >= self.ar_stall)
+
+            if aw is not None and w is not None and not int(d.m_axi_bvalid.value):
+                b_delay = self.resp_lat if b_delay is None else b_delay - 1
+                if b_delay <= 0:
+                    self.writes.append((aw, w[0], w[1]))
+                    self.mem[aw] = w[0]
+                    d.m_axi_bresp.value = 0
+                    d.m_axi_bvalid.value = 1
+                    aw = w = None
+                    b_delay = None
+            if ar is not None and not int(d.m_axi_rvalid.value):
+                r_delay = self.resp_lat if r_delay is None else r_delay - 1
+                if r_delay <= 0:
+                    self.reads.append(ar)
+                    d.m_axi_rdata.value = self.mem.get(ar, ar ^ 0x5A5A_0000)
+                    d.m_axi_rresp.value = 0
+                    d.m_axi_rvalid.value = 1
+                    ar = None
+                    r_delay = None
+
+
+async def cpu_access(dut, addr, write, wdata=0):
+    """One CPU request; returns (mem_rdata, cycles until mem_ready)."""
+    dut.mem_addr.value = addr
+    dut.mem_write.value = int(write)
+    dut.mem_wdata.value = wdata
+    dut.mem_valid.value = 1
+    for cycle in range(1, TIMEOUT_CYCLES + 1):
+        await sample_cycle(dut)
+        ready = int(dut.mem_ready.value)
+        rdata = int(dut.mem_rdata.value)
+        await next_cycle(dut)
+        if ready:
+            dut.mem_valid.value = 0
+            return rdata, cycle
+    raise AssertionError(f"{'write' if write else 'read'} 0x{addr:08x}: mem_ready not seen in {TIMEOUT_CYCLES} cycles")
+
+
+async def setup(dut, **slave_cfg):
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    slave = AxiSlave(dut, **slave_cfg)
+    slave.reset_outputs()
+    dut.mem_valid.value = 0
+    dut.mem_write.value = 0
+    dut.mem_addr.value = 0
+    dut.mem_wdata.value = 0
+    dut.rst_n.value = 0
+    for _ in range(3):
+        await RisingEdge(dut.clk)
+    await Timer(1, unit="ns")
+    dut.rst_n.value = 1
+    await next_cycle(dut)
+    cocotb.start_soon(slave.run())
+    return slave
 
 
 @cocotb.test()
 async def test_idle_state(dut):
-    """Verify bridge holds all AXI valid lines low when CPU is idle."""
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    await reset_dut(dut)
-
-    dut.mem_valid.value = 0
-    await ClockCycles(dut.clk, 3)
-
-    assert int(dut.m_axi_awvalid.value) == 0, "AWVALID must be 0 when mem_valid=0"
-    assert int(dut.m_axi_wvalid.value) == 0, "WVALID must be 0 when mem_valid=0"
-    assert int(dut.m_axi_arvalid.value) == 0, "ARVALID must be 0 when mem_valid=0"
-    assert int(dut.mem_ready.value) == 1, "mem_ready should default to ready when idle"
-    dut._log.info("[PASS] Idle state verified")
+    """After reset no AXI channel is valid, mem_ready is low and the fixed AXI fields are correct."""
+    await setup(dut)
+    await sample_cycle(dut)
+    for name in ("m_axi_awvalid", "m_axi_wvalid", "m_axi_arvalid", "m_axi_bready", "m_axi_rready", "mem_ready"):
+        assert int(getattr(dut, name).value) == 0, f"{name} high in idle"
+    assert int(dut.m_axi_awprot.value) == 0b001 and int(dut.m_axi_arprot.value) == 0b001
+    assert int(dut.m_axi_wstrb.value) == 0xF
 
 
 @cocotb.test()
-async def test_single_write_zero_latency(dut):
-    """Verify single-cycle write transaction with immediate slave response."""
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    await reset_dut(dut)
-
-    # Slave responds immediately
-    dut.m_axi_awready.value = 1
-    dut.m_axi_wready.value = 1
-    dut.m_axi_bvalid.value = 1
-    dut.m_axi_bresp.value = 0  # OKAY
-
-    dut.mem_addr.value = 0x80000004
-    dut.mem_write.value = 1
-    dut.mem_wdata.value = 0x12345678
-    dut.mem_valid.value = 1
-
-    await Timer(1, unit="ns")
-    assert int(dut.m_axi_awvalid.value) == 1, "AWVALID must be 1"
-    assert int(dut.m_axi_wvalid.value) == 1, "WVALID must be 1"
-    assert int(dut.m_axi_awaddr.value) == 0x80000004, "AWADDR mismatch"
-    assert int(dut.m_axi_wdata.value) == 0x12345678, "WDATA mismatch"
-    assert int(dut.mem_ready.value) == 1, "mem_ready must be 1 when slave responds immediately"
-
-    await RisingEdge(dut.clk)
-    dut.mem_valid.value = 0
-    dut.m_axi_bvalid.value = 0
-    await RisingEdge(dut.clk)
-    dut._log.info("[PASS] Single write with zero latency verified")
+async def test_single_write(dut):
+    """A write reaches the slave with the CPU's address and data and completes once B is accepted."""
+    slave = await setup(dut)
+    _, cycles = await cpu_access(dut, 0x0000_0100, True, 0xDEADBEEF)
+    assert slave.writes == [(0x0000_0100, 0xDEADBEEF, 0xF)]
+    dut._log.info(f"write latency {cycles} cycles")
 
 
 @cocotb.test()
-async def test_single_read_zero_latency(dut):
-    """Verify single-cycle read transaction with immediate slave response."""
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    await reset_dut(dut)
-
-    # Slave responds immediately
-    dut.m_axi_arready.value = 1
-    dut.m_axi_rvalid.value = 1
-    dut.m_axi_rdata.value = 0xDEADBEEF
-    dut.m_axi_rresp.value = 0  # OKAY
-
-    dut.mem_addr.value = 0x00001000
-    dut.mem_write.value = 0
-    dut.mem_valid.value = 1
-
-    await Timer(1, unit="ns")
-    assert int(dut.m_axi_arvalid.value) == 1, "ARVALID must be 1"
-    assert int(dut.m_axi_araddr.value) == 0x00001000, "ARADDR mismatch"
-    assert int(dut.mem_ready.value) == 1, "mem_ready must be 1"
-    assert int(dut.mem_rdata.value) == 0xDEADBEEF, f"mem_rdata mismatch, got {hex(int(dut.mem_rdata.value))}"
-
-    await RisingEdge(dut.clk)
-    dut.mem_valid.value = 0
-    dut.m_axi_rvalid.value = 0
-    await RisingEdge(dut.clk)
-    dut._log.info("[PASS] Single read with zero latency verified")
+async def test_single_read(dut):
+    """A read returns the slave's R data on mem_rdata in the mem_ready cycle."""
+    slave = await setup(dut)
+    slave.mem[0x8000_0044] = 0x1234_5678
+    rdata, cycles = await cpu_access(dut, 0x8000_0044, False)
+    assert rdata == 0x1234_5678 and slave.reads == [0x8000_0044]
+    dut._log.info(f"read latency {cycles} cycles")
 
 
 @cocotb.test()
 async def test_slow_slave_write_backpressure(dut):
-    """Verify bridge holds CPU stall when slave delays AWREADY, WREADY, and BVALID."""
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    await reset_dut(dut)
-
-    # Issue write request
-    dut.mem_addr.value = 0x80000010
-    dut.mem_write.value = 1
-    dut.mem_wdata.value = 0xCAFEBABE
-    dut.mem_valid.value = 1
-
-    # Slave is not ready for 3 cycles
-    dut.m_axi_awready.value = 0
-    dut.m_axi_wready.value = 0
-    dut.m_axi_bvalid.value = 0
-
-    for cycle in range(3):
-        await Timer(1, unit="ns")
-        assert int(dut.mem_ready.value) == 0, f"Cycle {cycle}: mem_ready must be 0 during slave stall"
-        assert int(dut.m_axi_awvalid.value) == 1, f"Cycle {cycle}: AWVALID must remain high"
-        assert int(dut.m_axi_wvalid.value) == 1, f"Cycle {cycle}: WVALID must remain high"
-        assert int(dut.m_axi_awaddr.value) == 0x80000010, "AWADDR mutated during stall"
-        assert int(dut.m_axi_wdata.value) == 0xCAFEBABE, "WDATA mutated during stall"
-        await RisingEdge(dut.clk)
-
-    # Slave asserts awready & wready, but delays bvalid 1 more cycle
-    dut.m_axi_awready.value = 1
-    dut.m_axi_wready.value = 1
-    dut.m_axi_bvalid.value = 0
-    await Timer(1, unit="ns")
-    assert int(dut.mem_ready.value) == 0, "mem_ready must stay 0 until BVALID arrives"
-    await RisingEdge(dut.clk)
-
-    # Slave asserts BVALID
-    dut.m_axi_bvalid.value = 1
-    dut.m_axi_bresp.value = 0
-    await Timer(1, unit="ns")
-    assert int(dut.mem_ready.value) == 1, "mem_ready must assert when BVALID arrives"
-
-    await RisingEdge(dut.clk)
-    dut.mem_valid.value = 0
-    dut.m_axi_bvalid.value = 0
-    dut.m_axi_awready.value = 0
-    dut.m_axi_wready.value = 0
-    await RisingEdge(dut.clk)
-    dut._log.info("[PASS] Slow slave write backpressure verified")
+    """AW and W accepted on different cycles plus a delayed B still produce exactly one write."""
+    slave = await setup(dut, aw_stall=3, w_stall=1, resp_lat=2)
+    _, cycles = await cpu_access(dut, 0x0000_0200, True, 0xA5A5_5A5A)
+    assert slave.writes == [(0x0000_0200, 0xA5A5_5A5A, 0xF)]
+    assert cycles > 4, f"mem_ready after {cycles} cycles despite stalled slave"
 
 
 @cocotb.test()
 async def test_slow_slave_read_backpressure(dut):
-    """Verify bridge holds CPU stall when slave delays ARREADY and RVALID."""
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    await reset_dut(dut)
-
-    # Issue read request
-    dut.mem_addr.value = 0x00002040
-    dut.mem_write.value = 0
-    dut.mem_valid.value = 1
-
-    # Slave is not ready for 4 cycles
-    dut.m_axi_arready.value = 0
-    dut.m_axi_rvalid.value = 0
-
-    for cycle in range(4):
-        await Timer(1, unit="ns")
-        assert int(dut.mem_ready.value) == 0, f"Cycle {cycle}: mem_ready must be 0"
-        assert int(dut.m_axi_arvalid.value) == 1, f"Cycle {cycle}: ARVALID must remain high"
-        assert int(dut.m_axi_araddr.value) == 0x00002040, "ARADDR mutated during stall"
-        await RisingEdge(dut.clk)
-
-    # Slave asserts ARREADY and RVALID
-    dut.m_axi_arready.value = 1
-    dut.m_axi_rvalid.value = 1
-    dut.m_axi_rdata.value = 0xFEEDC0DE
-    dut.m_axi_rresp.value = 0
-
-    await Timer(1, unit="ns")
-    assert int(dut.mem_ready.value) == 1, "mem_ready must assert when RVALID arrives"
-    assert int(dut.mem_rdata.value) == 0xFEEDC0DE, "mem_rdata mismatch"
-
-    await RisingEdge(dut.clk)
-    dut.mem_valid.value = 0
-    dut.m_axi_arready.value = 0
-    dut.m_axi_rvalid.value = 0
-    await RisingEdge(dut.clk)
-    dut._log.info("[PASS] Slow slave read backpressure verified")
+    """A stalled ARREADY and delayed R still return the right data with a single AR handshake."""
+    slave = await setup(dut, ar_stall=4, resp_lat=3)
+    slave.mem[0x0000_0300] = 0x0BAD_F00D
+    rdata, cycles = await cpu_access(dut, 0x0000_0300, False)
+    assert rdata == 0x0BAD_F00D and slave.reads == [0x0000_0300]
+    assert cycles > 5, f"mem_ready after {cycles} cycles despite stalled slave"
 
 
 @cocotb.test()
 async def test_burst_random_transactions(dut):
-    """Verify 30 randomized transactions with randomized slave delays."""
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    await reset_dut(dut)
-
-    rng = random.Random(42)
-
-    for txn in range(30):
-        is_write = rng.choice([True, False])
-        addr = rng.randint(0, 0xFFFFFFFF) & ~0x3
-        data = rng.randint(0, 0xFFFFFFFF)
-
-        dut.mem_addr.value = addr
-        dut.mem_write.value = 1 if is_write else 0
-        dut.mem_wdata.value = data if is_write else 0
-        dut.mem_valid.value = 1
-
-        # Random slave delay 0..3 cycles
-        slave_delay = rng.randint(0, 3)
-        dut.m_axi_awready.value = 0
-        dut.m_axi_wready.value = 0
-        dut.m_axi_bvalid.value = 0
-        dut.m_axi_arready.value = 0
-        dut.m_axi_rvalid.value = 0
-
-        for _ in range(slave_delay):
-            await RisingEdge(dut.clk)
-
-        if is_write:
-            dut.m_axi_awready.value = 1
-            dut.m_axi_wready.value = 1
-            dut.m_axi_bvalid.value = 1
-            dut.m_axi_bresp.value = 0
+    """Random reads and writes against a stalling slave match a reference memory, one channel at a time."""
+    slave = await setup(dut, aw_stall=1, w_stall=2, ar_stall=1, resp_lat=1)
+    rng = random.Random(0xB41D)
+    ref = {}
+    for _ in range(60):
+        addr = rng.randrange(0, 64) * 4
+        if rng.random() < 0.5:
+            data = rng.getrandbits(32)
+            await cpu_access(dut, addr, True, data)
+            ref[addr] = data
         else:
-            dut.m_axi_arready.value = 1
-            dut.m_axi_rvalid.value = 1
-            dut.m_axi_rdata.value = data
-            dut.m_axi_rresp.value = 0
-
-        await Timer(1, unit="ns")
-        assert int(dut.mem_ready.value) == 1, f"Txn {txn}: mem_ready failed to assert"
-        if not is_write:
-            assert int(dut.mem_rdata.value) == data, f"Txn {txn}: read data mismatch"
-
-        await RisingEdge(dut.clk)
-        dut.mem_valid.value = 0
-        dut.m_axi_awready.value = 0
-        dut.m_axi_wready.value = 0
-        dut.m_axi_bvalid.value = 0
-        dut.m_axi_arready.value = 0
-        dut.m_axi_rvalid.value = 0
-        await RisingEdge(dut.clk)
-
-    dut._log.info("[PASS] 30 randomized burst transactions verified successfully")
+            rdata, _ = await cpu_access(dut, addr, False)
+            expect = ref.get(addr, addr ^ 0x5A5A_0000)
+            assert rdata == expect, f"read 0x{addr:08x}: got 0x{rdata:08x}, expected 0x{expect:08x}"
+    assert slave.mem == ref
+    assert slave.max_outstanding <= 1, "bridge issued a read and a write at the same time"
