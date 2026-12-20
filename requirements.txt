@@ -7,6 +7,7 @@ cocotb>=2.0.0
 pyuvm==5.0.0
 cocotb-coverage>=0.1.2
 pytest>=7.4.0
+hypothesis>=6.100.0
 
 # 2. RTL Parsing, AST Analysis & Language Linting
 pyslang>=7.0.0

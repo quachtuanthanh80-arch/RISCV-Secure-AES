@@ -1,5 +1,5 @@
 # ==============================================================================
-# Git Ignore Configuration for RISC-V + Secure MAC Hardware SoC Project
+# Git Ignore Configuration for RISC-V + Secure AES-256 Hardware SoC Project
 # Strictly keeping ONLY functional source code on GitHub (RTL, TB, SW, Scripts)
 # ==============================================================================
 
@@ -53,6 +53,8 @@ ehthumbs.db
 # AI Agent Configuration
 .agents/
 AGENTS.md
+GEMINI.md
+ops/
 
 # ==============================================================================
 # EXCLUDED ARTIFACTS: Images, Documents, Generated Files (LOCAL ONLY)
@@ -71,6 +73,8 @@ scratch/
 # 2. Academic Manuscripts, Research Papers, Documents & Drafts
 paper/
 docs/
+!docs/arch_spec.md
+!docs/threat_model.md
 tailieuthamkhao/
 tailieuthamkhao_vietnamese_authors/
 tailieuthamkhao*/

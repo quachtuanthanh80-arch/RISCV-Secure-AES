@@ -3,10 +3,56 @@ Runner utilities and gates for Cocotb testbenches.
 Provides standardized result checking, cleanup, and error-tolerant execution for Icarus Verilog.
 """
 
+import os
 import sys
 import subprocess
 from pathlib import Path
-from cocotb_tools.runner import get_results, Icarus
+from cocotb_tools.runner import get_results, Icarus, get_runner
+
+
+def waves_enabled() -> bool:
+    """Returns True only when WAVES=1 is explicitly set (default False for fast regression)."""
+    return os.environ.get("WAVES", "0").strip() == "1"
+
+
+def get_simulator_runner():
+    """Returns Cocotb simulator runner selected by SIM env var ('icarus' default or 'verilator')."""
+    sim = os.environ.get("SIM", "icarus").strip().lower()
+    if sim == "verilator":
+        return VerilatorTolerant()
+    return IcarusTolerant()
+
+
+class VerilatorTolerant:
+    """Wrapper around cocotb Verilator runner adding rtl/include and clean warning flags."""
+
+    def __init__(self):
+        self._runner = get_runner("verilator")
+
+    def build(self, *args, includes=None, build_args=None, **kwargs):
+        root_dir = Path(__file__).resolve().parent.parent.parent.parent
+        inc_dir = root_dir / "rtl" / "include"
+        if includes is None:
+            includes = [inc_dir]
+        elif inc_dir not in includes and str(inc_dir) not in [str(p) for p in includes]:
+            includes = list(includes) + [inc_dir]
+        v_flags = [
+            "--timing",
+            "--assert",
+            "-Wno-WIDTHTRUNC",
+            "-Wno-WIDTHEXPAND",
+            "-Wno-UNUSEDSIGNAL",
+            "-Wno-DECLFILENAME",
+            "-Wno-PINCONNECTEMPTY",
+        ]
+        merged = list(v_flags)
+        for a in (build_args or []):
+            if a != "-g2012" and a not in merged:
+                merged.append(a)
+        return self._runner.build(*args, includes=includes, build_args=merged, **kwargs)
+
+    def test(self, *args, **kwargs):
+        return self._runner.test(*args, **kwargs)
 
 
 def clean_results_xml(results_xml):

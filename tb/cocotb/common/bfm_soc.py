@@ -142,6 +142,7 @@ class AxiLiteMasterBFM:
         addr: int,
         data: int,
         wstrb: int = 0xF,
+        awprot: int = 0,
         expect_error: bool = False,
         expected_resp: int = None,
         aw_delay: int = None,
@@ -166,7 +167,7 @@ class AxiLiteMasterBFM:
             for _ in range(aw_d):
                 await RisingEdge(self.aclk)
             self.dut.s_axi_awaddr.value = addr & 0xFFFFFFFF
-            self.dut.s_axi_awprot.value = 0
+            self.dut.s_axi_awprot.value = awprot & 0x7
             self.dut.s_axi_awvalid.value = 1
             for _ in range(timeout_cycles):
                 await RisingEdge(self.aclk)
@@ -246,21 +247,33 @@ class AxiLiteMasterBFM:
         self.dut.s_axi_arprot.value = 0
         self.dut.s_axi_arvalid.value = 1
 
-        await wait_for_signal(self.dut.s_axi_arready, value=1, timeout_cycles=timeout_cycles, clk=self.aclk)
-
-        await RisingEdge(self.aclk)
+        for _ in range(timeout_cycles):
+            await RisingEdge(self.aclk)
+            try:
+                if int(self.dut.s_axi_arready.value) == 1:
+                    break
+            except (ValueError, TypeError):
+                pass
+        else:
+            raise TimeoutError(f"AXI Read from 0x{addr:08x} timed out waiting for ARREADY within {timeout_cycles} cycles!")
         self.dut.s_axi_arvalid.value = 0
 
         for _ in range(rr_d):
             await RisingEdge(self.aclk)
         self.dut.s_axi_rready.value = 1
 
-        await wait_for_signal(self.dut.s_axi_rvalid, value=1, timeout_cycles=timeout_cycles, clk=self.aclk)
+        for _ in range(timeout_cycles):
+            await RisingEdge(self.aclk)
+            try:
+                if int(self.dut.s_axi_rvalid.value) == 1:
+                    break
+            except (ValueError, TypeError):
+                pass
+        else:
+            raise TimeoutError(f"AXI Read from 0x{addr:08x} timed out waiting for RVALID within {timeout_cycles} cycles!")
 
         rdata = int(self.dut.s_axi_rdata.value)
         rresp = int(self.dut.s_axi_rresp.value)
-
-        await RisingEdge(self.aclk)
         self.dut.s_axi_rready.value = 0
 
         if expected_resp is not None:

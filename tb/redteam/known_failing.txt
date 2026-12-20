@@ -3,19 +3,12 @@
 # the test MUST be removed from this list, otherwise run_redteam.py exits 1.
 
 mac_reg_abc_1bit
-mac_pipe_mac_result_1bit
-mac_pipe_c_1bit
 cpu_01_csr_raw
 cpu_02_trap_mepc
 cpu_07_subword_mem
 cpu_08_jalr_bit0
 cpu_09_branch_irq_loss
 cpu_11_illegal_instr
-mac_06_signed_cfg
-mac_07_overflow_handling
-mac_08_ewma_false_alarm
 mac_09_ctrl_clobber
 mac_12_read_status_stale
 bus_01_decerr_unmapped
-bus_02_bvalid_stability
-bus_04_wstrb_handling

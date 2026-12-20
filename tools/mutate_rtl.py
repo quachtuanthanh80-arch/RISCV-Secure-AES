@@ -526,12 +526,12 @@ def test_mac_axi_mutants(mut_dir: Path) -> List[Tuple[str, str, bool, str]]:
     muts = {
         "AXI_M1": (
             "Disable write handshake",
-            "wire slv_reg_wren = s_axi_awvalid && s_axi_wvalid && s_axi_awready && s_axi_wready;",
+            "wire slv_reg_wren = write_handshake;",
             "wire slv_reg_wren = 1'b0;",
         ),
         "AXI_M2": (
             "Suppress done bit in status word",
-            "(status_done_sticky     | mac_core_valid),",
+            "((status_done_sticky | mac_core_valid) & ~smu_safe_state),",
             "1'b0,",
         ),
         "AXI_M3": (
