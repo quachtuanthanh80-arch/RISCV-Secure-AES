@@ -1,14 +1,10 @@
-# Known failing test cases tracked for remediation (T05)
-# Any test listed here MUST fail. If a fix causes it to pass,
-# the test MUST be removed from this list, otherwise run_redteam.py exits 1.
+# Known failing CPU findings still open (see briefs/T13.md and the audit report).
+# Any test listed here MUST fail. If a fix makes it pass, remove it from this list,
+# otherwise run_redteam.py exits 1.
 
-mac_reg_abc_1bit
 cpu_01_csr_raw
 cpu_02_trap_mepc
 cpu_07_subword_mem
 cpu_08_jalr_bit0
 cpu_09_branch_irq_loss
 cpu_11_illegal_instr
-mac_09_ctrl_clobber
-mac_12_read_status_stale
-bus_01_decerr_unmapped

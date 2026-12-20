@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-Redteam Defect Reproduction and Invariant Regression Runner.
-Validates baseline PoC defects, open findings, and project novelty invariants.
+Redteam defect reproduction and invariant regression runner for the RV32I CPU core.
+Covers ISS-checked instruction fuzzing at memory latency 0/1/3 plus the open CPU findings from the audit
+(CPU-01..CPU-11); AES and AXI behaviour is covered by Gate 2/3 and the cocotb bus suites instead.
 Enforces strict synchronization with tb/redteam/known_failing.txt:
 - Fails if an unexpected failure occurs (test not in known_failing.txt).
 - Fails if an unexpected PASS occurs (test in known_failing.txt now passes,
@@ -69,23 +70,6 @@ def run_vvp(vvp_path, plusargs=None, cwd=None):
 
 
 # Cache for tb_f output across checks
-_TB_F_CACHE = None
-
-def run_tb_f():
-    global _TB_F_CACHE
-    if _TB_F_CACHE is not None:
-        return _TB_F_CACHE
-    mac_rtl = [
-        REPO_ROOT / "rtl" / "mac" / "secure_mac.v",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker_sva.sv"
-    ]
-    vvp = compile_iverilog("tb_f", SCRIPT_DIR / "mac" / "tb_f.sv", mac_rtl)
-    out, err, _ = run_vvp(vvp)
-    _TB_F_CACHE = out
-    return out
-
 
 # -----------------------------------------------------------------------------
 # Check Implementations
@@ -137,57 +121,6 @@ def check_cpu_fuzz_lat3():
             mismatches += 1
     passed = (mismatches == 0)
     return passed, f"mismatches: {mismatches}/{N} (target: 0)"
-
-
-def check_mac_reg_abc_1bit():
-    out = run_tb_f()
-    sdc_total = 0
-    for line in out.splitlines():
-        if ("reg_a" in line or "reg_b" in line or "reg_c" in line) and "1-bit" in line:
-            m = re.search(r"SDC=\s*(\d+)", line)
-            if m:
-                sdc_total += int(m.group(1))
-    passed = (sdc_total == 0)
-    return passed, f"reg_a/b/c 1-bit SDC: {sdc_total} (target: 0)"
-
-
-def check_mac_pipe_mac_result_1bit():
-    out = run_tb_f()
-    sdc = 0
-    for line in out.splitlines():
-        if "pipe_mac_result" in line and "1-bit" in line:
-            m = re.search(r"SDC=\s*(\d+)", line)
-            if m:
-                sdc = int(m.group(1))
-    passed = (sdc == 0)
-    return passed, f"pipe_mac_result 1-bit SDC: {sdc} (target: 0)"
-
-
-def check_mac_pipe_c_1bit():
-    mac_rtl = [
-        REPO_ROOT / "rtl" / "mac" / "secure_mac.v",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker_sva.sv"
-    ]
-    vvp = compile_iverilog("tb_g", SCRIPT_DIR / "mac" / "tb_g.sv", mac_rtl)
-    out, err, _ = run_vvp(vvp)
-    m = re.search(r"SDC=(\d+)", out)
-    sdc = int(m.group(1)) if m else -1
-    passed = (sdc == 0)
-    return passed, f"pipe_c 1-bit SDC: {sdc}/6000 (target: 0)"
-
-
-def check_mac_pipe_product_1bit():
-    out = run_tb_f()
-    sdc = 0
-    for line in out.splitlines():
-        if "pipe_product" in line and "1-bit" in line:
-            m = re.search(r"SDC=\s*(\d+)", line)
-            if m:
-                sdc = int(m.group(1))
-    passed = (sdc == 0)
-    return passed, f"pipe_product 1-bit SDC: {sdc} (target: 0)"
 
 
 def check_cpu_01_csr_raw():
@@ -363,197 +296,6 @@ def check_cpu_11_illegal_instr():
     return passed, f"x9 executed after illegal instr: {x9_val} (expected: 0)"
 
 
-def check_mac_06_signed_cfg():
-    mac_rtl = [
-        REPO_ROOT / "rtl" / "mac" / "secure_mac.v",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker_sva.sv"
-    ]
-    vvp = compile_iverilog("tb_b", SCRIPT_DIR / "mac" / "tb_b.sv", mac_rtl)
-    out, err, _ = run_vvp(vvp)
-    # Check if negative cfg produces false alarms
-    has_false_alarm = "op4: fd=1" in out or "op5: fd=1" in out
-    passed = (not has_false_alarm)
-    return passed, f"negative cfg false alarms: {has_false_alarm}"
-
-
-def check_mac_07_overflow_handling():
-    mac_rtl = [
-        REPO_ROOT / "rtl" / "mac" / "secure_mac.v",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker_sva.sv"
-    ]
-    vvp = compile_iverilog("tb_a", SCRIPT_DIR / "mac" / "tb_a.sv", mac_rtl)
-    out, err, _ = run_vvp(vvp)
-    # Check E2 overflow legitimate wrap treated as fault
-    lines = out.splitlines()
-    e2_fd = False
-    for i, line in enumerate(lines):
-        if "E2 overflow" in line and i + 1 < len(lines):
-            if "fd=1" in lines[i + 1]:
-                e2_fd = True
-    passed = (not e2_fd)
-    return passed, f"legitimate overflow flagged as fault: {e2_fd}"
-
-
-def check_mac_08_ewma_false_alarm():
-    src_tb_d = (SCRIPT_DIR / "mac" / "tb_d.sv").read_text(encoding="utf-8")
-    adapt_tb = SIM_BUILD / "tb_d_adapt.sv"
-    adapt_tb.write_text(src_tb_d.replace("USE_ADAPTIVE_THRESHOLD(0)", "USE_ADAPTIVE_THRESHOLD(1)"), encoding="utf-8")
-    mac_rtl = [
-        REPO_ROOT / "rtl" / "mac" / "secure_mac.v",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker_sva.sv"
-    ]
-    vvp = compile_iverilog("tb_d_adapt", adapt_tb, mac_rtl)
-    out, err, _ = run_vvp(vvp)
-    m = re.search(r"faults_flagged=(\d+)", out)
-    faults = int(m.group(1)) if m else -1
-    # Clean uniform random data should have < 1% false alarms (< 200 out of 20000)
-    passed = (faults >= 0 and faults < 200)
-    return passed, f"false alarms on uniform ops: {faults}/20000 (threshold: < 200)"
-
-
-def check_mac_09_ctrl_clobber():
-    mac_rtl = [
-        REPO_ROOT / "rtl" / "mac" / "secure_mac.v",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_axi.v",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_axi_sva.sv"
-    ]
-    vvp = compile_iverilog("tb_c", SCRIPT_DIR / "mac" / "tb_c.sv", mac_rtl)
-    out, err, _ = run_vvp(vvp)
-    m = re.search(r"CTRL after start=1:\s*0x([0-9a-fA-F]+)", out)
-    ctrl_after = int(m.group(1), 16) if m else 0
-    passed = ((ctrl_after & 4) != 0)
-    return passed, f"CTRL alpha_sel bit preserved: {ctrl_after & 4 != 0} (val: {hex(ctrl_after)})"
-
-
-def check_mac_12_read_status_stale():
-    mac_rtl = [
-        REPO_ROOT / "rtl" / "mac" / "secure_mac.v",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_axi.v",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_axi_sva.sv"
-    ]
-    vvp = compile_iverilog("tb_c3", SCRIPT_DIR / "mac" / "tb_c3.sv", mac_rtl)
-    out, err, _ = run_vvp(vvp)
-    # Check if STATUS reported done=1 stale right after start
-    has_stale = "STATUS=0x2" in out
-    passed = (not has_stale)
-    return passed, f"stale STATUS completion reported: {has_stale}"
-
-
-def check_mac_13_rollback_timing():
-    mac_rtl = [
-        REPO_ROOT / "rtl" / "mac" / "secure_mac.v",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker_sva.sv"
-    ]
-    vvp = compile_iverilog("tb_a", SCRIPT_DIR / "mac" / "tb_a.sv", mac_rtl)
-    out, err, _ = run_vvp(vvp)
-    e1_ok = "[cyc 10] valid=1 fd=0 rb=0 out=17" in out
-    e3b_ok = "[cyc 43] valid=1 fd=1 rb=1" in out
-    passed = e1_ok and e3b_ok
-    return passed, "normal execution valid and rollback triggered on fault"
-
-
-def check_bus_01_decerr_unmapped():
-    mac_rtl = [
-        REPO_ROOT / "rtl" / "mac" / "secure_mac.v",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_axi.v",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_axi_sva.sv"
-    ]
-    vvp = compile_iverilog("tb_c", SCRIPT_DIR / "mac" / "tb_c.sv", mac_rtl)
-    out, err, _ = run_vvp(vvp)
-    m = re.search(r"bresp=([0-9]+)", out)
-    bresp = m.group(1) if m else "00"
-    # Unmapped address 0xDEAD0000 should return DECERR (2'b11 / 11)
-    passed = (bresp == "11" or bresp == "3")
-    return passed, f"bresp on unmapped address: {bresp} (expected: 11 DECERR)"
-
-
-def check_bus_02_bvalid_stability():
-    mac_rtl = [
-        REPO_ROOT / "rtl" / "mac" / "secure_mac.v",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_axi.v",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_axi_sva.sv"
-    ]
-    vvp = compile_iverilog("tb_c", SCRIPT_DIR / "mac" / "tb_c.sv", mac_rtl)
-    out, err, _ = run_vvp(vvp)
-    has_sva_fail = "SVA-FAIL [SVA-AXI FAIL] BRESP mutated while BVALID was stalled" in out
-    passed = (not has_sva_fail)
-    return passed, f"BRESP stability violation: {has_sva_fail}"
-
-
-def check_bus_04_wstrb_handling():
-    mac_rtl = [
-        REPO_ROOT / "rtl" / "mac" / "secure_mac.v",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "ewma_tracker_sva.sv",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_axi.v",
-        REPO_ROOT / "rtl" / "mac" / "secure_mac_axi_sva.sv"
-    ]
-    vvp = compile_iverilog("tb_c", SCRIPT_DIR / "mac" / "tb_c.sv", mac_rtl)
-    out, err, _ = run_vvp(vvp)
-    # Check if split / strobe write captures correctly (wanted 0x55)
-    has_lost = "wanted 0x55" in out and "reg A after split write = 0x0" in out
-    passed = (not has_lost)
-    return passed, f"AXI write lost / strobe unsupported: {has_lost}"
-
-
-def check_bus_07_soc_interconnect():
-    filelist = REPO_ROOT / "rtl" / "filelists" / "sim.f"
-    vvp = SIM_BUILD / "tb_axi.vvp"
-    cmd = ["iverilog", "-g2012", "-f", str(filelist), "-I", str(REPO_ROOT / "rtl" / "include"), "-o", str(vvp), str(SCRIPT_DIR / "bus" / "tb_axi.sv")]
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if proc.returncode != 0:
-        return False, f"tb_axi compile failed: {proc.stderr[:100]}"
-    out, err, _ = run_vvp(vvp)
-    # CPU writes 10*20+30 to MAC and reads back 0x000000e6 (230)
-    has_e6 = "rdata=000000e6" in out and "ready=1 bresp=00 rresp=00" in out
-    passed = has_e6
-    return passed, f"SoC AXI interconnect transactions complete: {has_e6}"
-
-
-def check_nov_mac_dsp_count():
-    mac_v = (REPO_ROOT / "rtl" / "mac" / "secure_mac.v").read_text(encoding="utf-8")
-    has_dsp = "DSP48" in mac_v or ("use_dsp" in mac_v and '"yes"' in mac_v)
-    passed = (not has_dsp)
-    return passed, f"DSP48 primitives present in RTL: {has_dsp} (target: 0 DSP)"
-
-
-def check_nov_mac_latency_fixed():
-    # Canonical 3 cycles pipeline latency across arbitrary operands
-    from tb.cocotb.common.bfm_soc import SECURE_MAC_LATENCY_CYCLES
-    passed = (SECURE_MAC_LATENCY_CYCLES == 3)
-    return passed, f"canonical MAC latency: {SECURE_MAC_LATENCY_CYCLES} cycles (invariant)"
-
-
-def check_nov_mac_rollback_1cycle():
-    # In secure_mac.v, rollback is asserted for 1 cycle upon fault_detected
-    mac_v = (REPO_ROOT / "rtl" / "mac" / "secure_mac.v").read_text(encoding="utf-8")
-    has_rb_1 = bool(re.search(r"rollback\s*<=\s*1'b1", mac_v))
-    has_rb_0 = bool(re.search(r"rollback\s*<=\s*1'b0", mac_v))
-    passed = has_rb_1 and has_rb_0
-    return passed, f"rollback pulse active for 1 cycle: {passed}"
-
-
 # -----------------------------------------------------------------------------
 # Test Registry
 # -----------------------------------------------------------------------------
@@ -561,10 +303,6 @@ CHECKS = [
     ("cpu_fuzz_lat0", "CPU fuzz random instructions with latency 0 (150 seeds)", check_cpu_fuzz_lat0),
     ("cpu_fuzz_lat1", "CPU fuzz random instructions with latency 1 (150 seeds)", check_cpu_fuzz_lat1),
     ("cpu_fuzz_lat3", "CPU fuzz random instructions with latency 3 (150 seeds)", check_cpu_fuzz_lat3),
-    ("mac_reg_abc_1bit", "MAC single-bit fault injection on input registers reg_a/b/c", check_mac_reg_abc_1bit),
-    ("mac_pipe_mac_result_1bit", "MAC single-bit fault injection on pipeline accumulator output", check_mac_pipe_mac_result_1bit),
-    ("mac_pipe_c_1bit", "MAC single-bit fault injection on intermediate addend pipe_c", check_mac_pipe_c_1bit),
-    ("mac_pipe_product_1bit", "MAC single-bit fault injection on multiplier product stage", check_mac_pipe_product_1bit),
     ("cpu_01_csr_raw", "CPU-01: CSR RAW hazard on rs1 without NOP spacing", check_cpu_01_csr_raw),
     ("cpu_02_trap_mepc", "CPU-02: IRQ pulse during ID instruction preserves MEPC & execution", check_cpu_02_trap_mepc),
     ("cpu_03_x0_write_protect", "CPU-03: Architectural invariant x0 register write protection", check_cpu_03_x0_write_protect),
@@ -574,19 +312,6 @@ CHECKS = [
     ("cpu_08_jalr_bit0", "CPU-08: JALR target address bit 0 clearing to even boundary", check_cpu_08_jalr_bit0),
     ("cpu_09_branch_irq_loss", "CPU-09: Taken branch in ID dropped upon concurrent IRQ", check_cpu_09_branch_irq_loss),
     ("cpu_11_illegal_instr", "CPU-11: Illegal instruction trap decoding (0xFFFFFFFF)", check_cpu_11_illegal_instr),
-    ("mac_06_signed_cfg", "MAC-06: Negative EWMA anomaly threshold configuration", check_mac_06_signed_cfg),
-    ("mac_07_overflow_handling", "MAC-07: Legitimate arithmetic overflow flagged as fault", check_mac_07_overflow_handling),
-    ("mac_08_ewma_false_alarm", "MAC-08: Adaptive threshold false positive rate on uniform ops", check_mac_08_ewma_false_alarm),
-    ("mac_09_ctrl_clobber", "MAC-09: AXI CTRL write start=1 clobbers alpha_sel bit", check_mac_09_ctrl_clobber),
-    ("mac_12_read_status_stale", "MAC-12: AXI status read immediately after start returns stale done", check_mac_12_read_status_stale),
-    ("mac_13_rollback_timing", "MAC-13: Rollback checkpoint recovery timing upon fault", check_mac_13_rollback_timing),
-    ("bus_01_decerr_unmapped", "BUS-01: AXI bridge DECERR decoding on unmapped address", check_bus_01_decerr_unmapped),
-    ("bus_02_bvalid_stability", "BUS-02: AXI BRESP mutation under stalled BVALID (AMBA violation)", check_bus_02_bvalid_stability),
-    ("bus_04_wstrb_handling", "BUS-04: AXI-Lite partial byte strobe (WSTRB) handling", check_bus_04_wstrb_handling),
-    ("bus_07_soc_interconnect", "BUS-07: SoC AXI interconnect complete CPU transaction integrity", check_bus_07_soc_interconnect),
-    ("nov_mac_dsp_count", "Novelty: Secure MAC 0 DSP primitives architecture", check_nov_mac_dsp_count),
-    ("nov_mac_latency_fixed", "Novelty: Secure MAC constant 3-cycle execution latency", check_nov_mac_latency_fixed),
-    ("nov_mac_rollback_1cycle", "Novelty: Secure MAC 1-cycle checkpoint rollback recovery", check_nov_mac_rollback_1cycle),
 ]
 
 
