@@ -153,11 +153,8 @@ def main() -> int:
         raise RuntimeError("Unexpected output from size tool")
     cols = size_lines[1].split()
     text_b, data_b, bss_b = int(cols[0]), int(cols[1]), int(cols[2])
+    # Berkeley 'text' folds .rodata in, but link.ld places .rodata in DMEM: budgets are checked per section below.
     print(f"PARSED_SIZE text={text_b} data={data_b} bss={bss_b} data+bss={data_b + bss_b}")
-    if text_b > IMEM_LIMIT_BYTES:
-        raise RuntimeError(f"IMEM overflow: text={text_b} > {IMEM_LIMIT_BYTES}")
-    if data_b + bss_b > DMEM_DATA_BSS_LIMIT:
-        raise RuntimeError(f"DMEM budget exceeded: data+bss={data_b + bss_b} > {DMEM_DATA_BSS_LIMIT} (limit {DMEM_LIMIT_BYTES} incl stack/mailbox)")
 
     print("\n=== OBJDUMP ISA AUDIT (NO SUB-WORD LD/ST, NO RV32M) ===")
     dis_proc = run_cmd([objdump, "-d", str(elf_path)], check=True)
@@ -192,6 +189,17 @@ def main() -> int:
     print("\n=== EXTRACT WORD-ADDRESSED HEX FILES ===")
     sections = parse_section_vmas(objdump, elf_path)
     print(f"SECTIONS: {sections}")
+
+    imem_sections = (".text.boot", ".text")
+    dmem_sections = (".rodata", ".data", ".bss")
+    imem_used = sum(sections[s][1] for s in imem_sections if s in sections)
+    dmem_end = max(((sections[s][0] & 0x0FFF) + sections[s][1] for s in dmem_sections if s in sections), default=0)
+    print(f"MEM_BUDGET imem_used={imem_used}/{IMEM_LIMIT_BYTES} "
+          f"dmem_static_end={dmem_end}/{DMEM_DATA_BSS_LIMIT} (DMEM {DMEM_LIMIT_BYTES} B incl. stack/mailbox)")
+    if imem_used > IMEM_LIMIT_BYTES:
+        raise RuntimeError(f"IMEM overflow: .text.boot+.text={imem_used} > {IMEM_LIMIT_BYTES}")
+    if dmem_end > DMEM_DATA_BSS_LIMIT:
+        raise RuntimeError(f"DMEM budget exceeded: static end (.rodata/.data/.bss)={dmem_end} > {DMEM_DATA_BSS_LIMIT}")
 
     imem = [0x00000013] * IMEM_WORDS  # NOP fill
     dmem = [0x00000000] * DMEM_WORDS
