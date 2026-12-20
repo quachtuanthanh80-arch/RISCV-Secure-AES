@@ -1,7 +1,7 @@
 """
-Master Test Runner for NCKH RISC-V + Secure MAC SoC Project (Plan PA 1).
-Executes Linters, Parallel Cocotb Unit/SoC/Benchmark Suites, pyuvm, Hypothesis,
-Verilator C++ Fault/MLP Harness, SymbiYosys Formal Proofs, and Sequential RTL Mutation Testing.
+Master Test Runner for riscv-secure-aes.
+Runs the Phase 3 gates (firmware build + WSL Verilator Gate 1/2/2B/3), the CPU/bus cocotb suites,
+SymbiYosys formal (unless --skip-heavy) and the corner-case matrix audit.
 """
 
 import argparse
@@ -48,7 +48,7 @@ def main() -> int:
     parser.add_argument("--jobs", "-j", type=int, default=4, help="Parallel worker processes for Stage B (default: 4)")
     parser.add_argument("--sim", choices=["icarus", "verilator"], default=os.environ.get("SIM", "icarus"), help="Cocotb simulator backend (default: icarus)")
     parser.add_argument("--waves", choices=["0", "1"], default=os.environ.get("WAVES", "0"), help="Enable VCD/FST wave dumps (default: 0)")
-    parser.add_argument("--skip-heavy", action="store_true", help="Skip Verilator C++ 81k bench and SymbiYosys formal runs")
+    parser.add_argument("--skip-heavy", action="store_true", help="Skip SymbiYosys formal runs")
     args = parser.parse_args()
 
     root_dir = Path(__file__).resolve().parent
@@ -58,47 +58,31 @@ def main() -> int:
     env["SIM"] = args.sim
     env["WAVES"] = args.waves
 
+    # Legacy suites still bound to the removed Secure MAC RTL are not listed here until ported to AES
+    # (tracked in handoff/HANDOFF.md): riscv_isa, run_sv_tb, cocotb top_module_axi, benchmarks, redteam,
+    # uvm, run_xsim_uvm, linting/run_full_linter, mutate_rtl.
+    gates_cmd = ["wsl", "-d", "Ubuntu", "--", "bash", "/mnt/d/NCKH/tools/gates/run_phase3_gates.sh"]
+
     stage_a_pre = [
         ("0. Runner Gate Integrity Verification (check_gate)", py_cmd + [str(root_dir / "tools" / "check_gate.py")]),
-        ("1. PySlang RTL Linter & Elaboration Check", py_cmd + [str(root_dir / "tools" / "linting" / "run_full_linter.py")]),
+        ("1. Gate 2B firmware build + size/ISA audit (RV32I -O2)", py_cmd + [str(root_dir / "sw" / "build_bench.py")]),
+        ("2. Gate 1/2/2B/3 Verilator lint, FIPS-197 golden, firmware bench, AXI negative", gates_cmd + ["all"]),
     ]
 
     stage_b_parallel = [
-        ("2. Cocotb ALU Top Tests & Functional Coverage (30 Cases)", py_cmd + [str(root_dir / "tb" / "cocotb" / "alu_top" / "run_tests.py")]),
-        ("3. Cocotb Hazard Unit Tests & SVA Invariants (13 Cases)", py_cmd + [str(root_dir / "tb" / "cocotb" / "hazard_unit" / "run_tests.py")]),
+        ("3. Cocotb Hazard Unit Tests & SVA Invariants", py_cmd + [str(root_dir / "tb" / "cocotb" / "hazard_unit" / "run_tests.py")]),
         ("4. Cocotb CPU Core Sub-Units (Branch & Regfile)", py_cmd + [str(root_dir / "tb" / "cocotb" / "cpu_units" / "run_tests.py")]),
-        ("5. RV32I ISA Compliance Suite (7 Micro-Programs)", py_cmd + [str(root_dir / "tb" / "cocotb" / "riscv_isa" / "run_tests.py")]),
-        ("6. Cocotb Secure MAC Tests & Modulo-3 Coverage (10 Cases)", py_cmd + [str(root_dir / "tb" / "cocotb" / "secure_mac" / "run_mac_tests.py")]),
-        ("7. Cocotb EWMA Adaptive Anomaly & Corner Cases (8 Cases)", py_cmd + [str(root_dir / "tb" / "cocotb" / "secure_mac" / "test_adaptive_threshold.py")]),
-        ("8. Cocotb Dual-Rail Control-Path Fault Injection (5 Cases)", py_cmd + [str(root_dir / "tb" / "cocotb" / "secure_mac" / "test_control_fault.py")]),
-        ("9. Cocotb SoC System Integration Tests (4 Cases)", py_cmd + [str(root_dir / "tb" / "cocotb" / "top_module" / "run_top_tests.py")]),
-        ("10. Traditional SystemVerilog Self-Checking Testbenches", py_cmd + [str(root_dir / "tools" / "run_sv_tb.py")]),
-        ("11. Cocotb Fault Injection Campaign (4,400 Trials)", py_cmd + [str(root_dir / "tb" / "cocotb" / "secure_mac" / "run_fault_campaign.py")]),
-        ("12. Cocotb AI Inference Resilience Benchmark (INT8 FC Layer)", py_cmd + [str(root_dir / "tb" / "cocotb" / "secure_mac" / "run_ai_resilience_test.py")]),
-        ("13. Cocotb CPU-to-AXI Master Bridge Suite (6 Cases)", py_cmd + [str(root_dir / "tb" / "cocotb" / "cpu_axi_bridge" / "run_tests.py")]),
-        ("14. Cocotb Secure MAC AXI4-Lite IP Suite (12 Cases)", py_cmd + [str(root_dir / "tb" / "cocotb" / "secure_mac_axi" / "run_tests.py")]),
-        ("15. Cocotb AXI4-Lite Crossbar Interconnect Suite (6 Cases)", py_cmd + [str(root_dir / "tb" / "cocotb" / "axi_interconnect" / "run_tests.py")]),
-        ("16. Cocotb Full AXI-Lite SoC Integration Suite (6 Cases)", py_cmd + [str(root_dir / "tb" / "cocotb" / "top_module_axi" / "run_tests.py")]),
-        ("17. Cocotb Digits MLP AXI Resilience Benchmark (2 Cases)", py_cmd + [str(root_dir / "tb" / "cocotb" / "secure_mac_axi" / "run_ml_inference_test.py")]),
-        ("18. Independent Benchmarks (Embench-IoT & RISC-V ACT)", py_cmd + [str(root_dir / "tb" / "cocotb" / "benchmarks" / "run_benchmarks.py")]),
-        ("19. Comparative MAC Architectures Suite (5 Baseline/Redundancy MACs)", py_cmd + [str(root_dir / "tb" / "cocotb" / "mac_comparison" / "run_tests.py")]),
-        ("20. Redteam Regression & Defect Tracker Suite (29 Cases)", py_cmd + [str(root_dir / "tb" / "redteam" / "run_redteam.py")]),
-        ("21. PyUVM Multi-Seed Secure MAC Verification Suite", py_cmd + [str(root_dir / "tb" / "uvm" / "run_uvm.py"), "--env", "mac", "--seeds", "5"]),
-        ("22. IP-Level pyuvm AXI4-Lite & Security Suite (100% Coverage)", py_cmd + [str(root_dir / "tb" / "pyuvm" / "secure_mac_axi" / "run_pyuvm.py")]),
-        ("23. Hypothesis Algebraic & FSM Property Tests (6 Properties)", py_cmd + ["-m", "pytest", str(root_dir / "tb" / "property_tests" / "test_mac_ewma_hypothesis.py"), "-v"]),
-        ("24. Xsim SystemVerilog UVM & Concurrent SVA Suite", py_cmd + [str(root_dir / "tools" / "run_xsim_uvm.py")]),
+        ("5. Cocotb CPU-to-AXI Master Bridge Suite", py_cmd + [str(root_dir / "tb" / "cocotb" / "cpu_axi_bridge" / "run_tests.py")]),
+        ("6. Cocotb AXI4-Lite Crossbar Interconnect Suite", py_cmd + [str(root_dir / "tb" / "cocotb" / "axi_interconnect" / "run_tests.py")]),
     ]
 
     if not args.skip_heavy:
         stage_b_parallel.extend([
-            ("25. Verilator C++ 7-MAC Fault & INT8 MLP Campaign (81,000+ Trials)", py_cmd + [str(root_dir / "tb" / "verilator_bench" / "run_verilator_bench.py")]),
-            ("26. SymbiYosys Formal Proofs (BMC + Prove + Cover)", py_cmd + [str(root_dir / "formal" / "run_formal.py")]),
+            ("7. SymbiYosys Formal Proofs (BMC + Prove + Cover)", py_cmd + [str(root_dir / "formal" / "run_formal.py")]),
         ])
 
     stage_c_post = [
-        ("27. Corner Case Verification Matrix Audit", py_cmd + [str(root_dir / "tools" / "check_corner_matrix.py")]),
-        # NOTE: mutate_rtl.py temporarily modifies RTL files in place and MUST remain sequential.
-        ("28. RTL Hardware Mutation Testing Campaign (22 Mutants)", py_cmd + [str(root_dir / "tools" / "mutate_rtl.py")]),
+        ("8. Corner Case Verification Matrix Audit", py_cmd + [str(root_dir / "tools" / "check_corner_matrix.py")]),
     ]
 
     print(f"Running Verification Regression (jobs={args.jobs}, sim={args.sim}, waves={args.waves}, skip_heavy={args.skip_heavy})")
