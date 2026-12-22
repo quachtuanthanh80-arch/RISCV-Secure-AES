@@ -286,31 +286,30 @@ async def test_t2_hazard_memory_read_after_write_axi(dut):
 
 
 @cocotb.test()
-async def test_t2_hazard_rapid_mac_start_trigger(dut):
-    """TC 2.47: Two consecutive MAC starts without waiting for status."""
+async def test_t2_hazard_rapid_aes_start_trigger(dut):
+    """TC 2.47: A second START while the AES core is busy is ignored and the first block still completes."""
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     harness = SoCE2EHarness(dut)
     await harness.reset()
 
     program = [
         LUI(1, 0x80000),
-        ADDI(2, 0, 3),
-        ADDI(3, 0, 3),
-        SW(2, 0, 1),
-        SW(3, 4, 1),
-        SW(0, 8, 1),
         ADDI(4, 0, 1),
-        SW(4, 12, 1),          # Start 1
-        SW(4, 12, 1),          # Start 2 immediately follows
+        SW(4, 0x40, 1),        # Start 1
+        SW(4, 0x40, 1),        # Start 2 immediately follows
         HALT,
     ]
     harness.load_program(program)
     await harness.reset(cycles=3)
-    await harness.run_cycles(40)
+    await harness.run_cycles(60)
 
-    # Core should not hang
-    assert harness.get_irq() == 0, "No spurious IRQ on back-to-back start"
-    dut._log.info("PASS: TC 2.47 Rapid MAC Start Trigger verified")
+    # AES-256 of the all-zero block under the all-zero key (NIST CAVP)
+    dout = 0
+    for i in range(4):
+        dout = (dout << 32) | int(dut.u_aes256_axi.dout_regs[i].value)
+    assert dout == 0xDC95C078A2408989AD48A21492842087, f"unexpected ciphertext {dout:032x}"
+    assert harness.aes_state() == {"busy": 0, "done": 1, "fault_alert": 0, "retry_occurred": 0}
+    dut._log.info("PASS: TC 2.47 Rapid AES Start Trigger verified")
 
 
 @cocotb.test()

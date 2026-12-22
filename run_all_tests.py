@@ -78,6 +78,7 @@ def main() -> int:
         ("5. Cocotb CPU-to-AXI Master Bridge Suite", py_cmd + [str(root_dir / "tb" / "cocotb" / "cpu_axi_bridge" / "run_tests.py")]),
         ("6. Cocotb AXI4-Lite Crossbar Interconnect Suite", py_cmd + [str(root_dir / "tb" / "cocotb" / "axi_interconnect" / "run_tests.py")]),
         ("6b. Cocotb SoC Integration: CPU drives dmem_axi + aes256_axi (FIPS-197 C.3, SW_ZEROIZE)", py_cmd + [str(root_dir / "tb" / "cocotb" / "top_module_axi" / "run_tests.py")]),
+        ("6d. CPU/bus/reset end-to-end tests on top_module_axi (e2e, RV32I ACT-style, x0, branch timing, parity trap)", py_cmd + [str(root_dir / "tb" / "e2e" / "run_e2e_tests.py")]),
         ("6c. CPU Redteam: ISS fuzz LAT 0/1/3 + open findings vs known_failing.txt", py_cmd + [str(root_dir / "tb" / "redteam" / "run_redteam.py")]),
     ]
 

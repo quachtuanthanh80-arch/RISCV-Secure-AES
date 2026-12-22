@@ -17,7 +17,7 @@ Executes golden compliance test vectors for 10 RV32I base integer instruction ca
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import RisingEdge, ClockCycles, Timer
+from cocotb.triggers import ClockCycles, ReadOnly
 
 
 def R_TYPE(funct7, rs2, rs1, funct3, rd, opcode=0x33):
@@ -65,10 +65,26 @@ async def run_program(dut, program, cycles=35):
     for i, instr in enumerate(program):
         dut.u_cpu.u_imem.RAM[i].value = instr & 0xFFFFFFFF
 
+    dut.test_mode.value = 0
     dut.rst_n.value = 0
     await ClockCycles(dut.clk, 3)
     dut.rst_n.value = 1
     await ClockCycles(dut.clk, cycles)
+
+
+async def replace_halt(dut, instr, max_cycles=10):
+    """Overwrite the HALT self-loop with instr; return every PC_IF seen until mcause changes or max_cycles pass."""
+    halt = next(i for i in range(64) if int(dut.u_cpu.u_imem.RAM[i].value) in (HALT, B_TYPE(0, 4, 4, 0x0)))
+    dut.u_cpu.u_imem.RAM[halt].value = instr
+    before, seen = int(dut.u_cpu.csr_mcause.value), []
+    for _ in range(max_cycles):
+        await ClockCycles(dut.clk, 1)
+        await ReadOnly()
+        seen.append(int(dut.u_cpu.PC_IF.value))
+        if int(dut.u_cpu.csr_mcause.value) != before:
+            break
+    await ClockCycles(dut.clk, 1)
+    return seen
 
 
 def read_reg(dut, reg_idx):
@@ -405,13 +421,12 @@ async def test_act_i_csr_and_traps(dut):
     assert read_reg(dut, 3) == 0x00000080, f"Updated mtvec expected 0x80, got 0x{read_reg(dut, 3):08x}"
 
     # Now verify hardware fault trap vectoring: inject bit-flip into regfile register parity
-    curr_word = int(dut.u_cpu.PC_IF.value) >> 2
-    dut.u_cpu.u_imem.RAM[curr_word & 0x3F].value = I_TYPE(0, 5, 0, 6)
     orig_parity = int(dut.u_cpu.u_regfile.reg_parity[5].value)
     dut.u_cpu.u_regfile.reg_parity[5].value = orig_parity ^ 0x1
-    await ClockCycles(dut.clk, 4)
+    seen = await replace_halt(dut, I_TYPE(0, 5, 0, 6))
 
     mcause_val = int(dut.u_cpu.csr_mcause.value)
     dut._log.info(f"Hardware Fault Trap Triggered: csr_mcause = 0x{mcause_val:08x} (Expected: 0x80000010)")
+    assert seen[-1] == 0x80, f"trap must vector to mtvec 0x80, PC trace {[hex(pc) for pc in seen]}"
     assert mcause_val == 0x80000010, f"Hardware Fault mcause mismatch: expected 0x80000010, got 0x{mcause_val:08x}"
     dut._log.info("PASS: RISC-V International I-CSR-TRAP-01 machine-mode CSR and parity trap verified!")

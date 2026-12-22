@@ -50,6 +50,7 @@ async def run_prog(dut, program, cycles=40):
     for i, instr in enumerate(program):
         dut.u_cpu.u_imem.RAM[i].value = instr & 0xFFFFFFFF
 
+    dut.test_mode.value = 0
     dut.rst_n.value = 0
     await ClockCycles(dut.clk, 3)
     dut.rst_n.value = 1
@@ -264,6 +265,7 @@ async def test_adversarial_branch_equalizer_delta_t_zero(dut):
     for i, instr in enumerate(prog_taken):
         dut.u_cpu.u_imem.RAM[i].value = instr & 0xFFFFFFFF
 
+    dut.test_mode.value = 0
     dut.rst_n.value = 0
     await ClockCycles(dut.clk, 3)
     dut.rst_n.value = 1
@@ -292,6 +294,7 @@ async def test_adversarial_branch_equalizer_delta_t_zero(dut):
     for i, instr in enumerate(prog_not_taken):
         dut.u_cpu.u_imem.RAM[i].value = instr & 0xFFFFFFFF
 
+    dut.test_mode.value = 0
     dut.rst_n.value = 0
     await ClockCycles(dut.clk, 3)
     dut.rst_n.value = 1
@@ -337,6 +340,7 @@ async def test_adversarial_alu_zero_bubble_invariance(dut):
     for i, instr in enumerate(program):
         dut.u_cpu.u_imem.RAM[i].value = instr & 0xFFFFFFFF
 
+    dut.test_mode.value = 0
     dut.rst_n.value = 0
     await ClockCycles(dut.clk, 3)
     dut.rst_n.value = 1
@@ -348,12 +352,12 @@ async def test_adversarial_alu_zero_bubble_invariance(dut):
     for _ in range(25):
         await RisingEdge(dut.clk)
         cycles += 1
-        if int(dut.u_cpu.u_hazard.branch_equalizer_stall.value) == 1:
+        if int(dut.u_cpu.Instr_ID.value) == HALT:
+            break  # the HALT jump itself flushes IF/ID
+        if int(dut.u_cpu.u_hazard.flush_ID.value) == 1:
             bubbles += 1
         if int(dut.u_cpu.u_hazard.stall_ID.value) == 1:
             stalls += 1
-        if int(dut.u_cpu.Instr_ID.value) == HALT:
-            break
 
     dut._log.info(f"ALU Stream Cycles: {cycles}, Equalizer Bubbles: {bubbles}, ID Stalls: {stalls}")
     assert bubbles == 0, f"VIOLATION: Branch equalizer inserted {bubbles} bubbles on non-branch stream!"

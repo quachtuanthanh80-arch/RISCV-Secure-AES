@@ -1,10 +1,6 @@
 """E2E Test Harness Package"""
 from .soc_e2e_harness import (
     SoCE2EHarness,
-    MacGoldenModel,
-    MatrixMultiplierGolden,
-    TVLAEvaluator,
-    IcarusTolerant,
     get_soc_axi_sources,
     R_TYPE,
     I_TYPE,

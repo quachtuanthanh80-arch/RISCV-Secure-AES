@@ -9,7 +9,7 @@ Tests:
 import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles
-from test_riscv_arch_test import I_TYPE, B_TYPE, NOP, HALT, run_program, read_reg
+from test_riscv_arch_test import I_TYPE, B_TYPE, NOP, HALT, run_program, read_reg, replace_halt
 
 @cocotb.test()
 async def test_parity_trap_adversarial_active_read(dut):
@@ -43,23 +43,19 @@ async def test_parity_trap_adversarial_active_read(dut):
     assert mcause_halt == 0, f"Trap fired unexpectedly on HALT! mcause={hex(mcause_halt)}"
 
     # Step 2: Overwrite HALT loop with a loop reading x4: beq x4, x4, 0
-    curr_word = int(dut.u_cpu.PC_IF.value) >> 2
-    dut.u_cpu.u_imem.RAM[curr_word & 0x3F].value = B_TYPE(0, 4, 4, 0x0) # loops reading x4
-    await ClockCycles(dut.clk, 6)
+    await replace_halt(dut, B_TYPE(0, 4, 4, 0x0))  # loops reading x4
     mcause_read_x4 = int(dut.u_cpu.csr_mcause.value)
     dut._log.info(f"Read x4 loop mcause: 0x{mcause_read_x4:08x} (Expected: 0x00000000)")
     assert mcause_read_x4 == 0, f"Trap fired unexpectedly when reading x4! mcause={hex(mcause_read_x4)}"
 
     # Step 3: Now overwrite loop with an instruction reading x5: addi x6, x5, 0
-    curr_word = int(dut.u_cpu.PC_IF.value) >> 2
-    dut.u_cpu.u_imem.RAM[curr_word & 0x3F].value = I_TYPE(0, 5, 0, 6) # reads x5!
-    await ClockCycles(dut.clk, 4)
+    seen = await replace_halt(dut, I_TYPE(0, 5, 0, 6))  # reads x5
     mcause_read_x5 = int(dut.u_cpu.csr_mcause.value)
     dut._log.info(f"Read x5 instruction mcause: 0x{mcause_read_x5:08x} (Expected: 0x80000010)")
     assert mcause_read_x5 == 0x80000010, f"Trap failed to fire on reading x5! mcause={hex(mcause_read_x5)}"
 
     # Step 4: Verify PC vectoring to mtvec (default 0x40)
-    pc_val = int(dut.u_cpu.PC_IF.value)
+    pc_val = seen[-1]
     dut._log.info(f"Trap vectored PC_IF: 0x{pc_val:08x} (mtvec default = 0x40)")
     assert pc_val == 0x40, f"PC did not vector to mtvec (0x40): got {hex(pc_val)}"
 

@@ -20,7 +20,7 @@ from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, ClockCycles, Timer
 from tb.e2e.harness.soc_e2e_harness import (
     SoCE2EHarness,
-    ADDI, SW, LW, LUI,
+    ADDI, SW, LW, LUI, JAL,
     NOP, HALT
 )
 
@@ -33,7 +33,7 @@ async def test_t1_rst_cold_boot_initialization(dut):
       Upon active reset (rst_n = 0):
       - PC must be 0x00000000.
       - Top-level IRQ line must be 0.
-      - MAC status valid, fault, and rollback lines must be 0.
+      - AES busy, done, retry and fault flags must be 0.
     """
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     harness = SoCE2EHarness(dut)
@@ -41,9 +41,7 @@ async def test_t1_rst_cold_boot_initialization(dut):
 
     assert harness.get_pc() == 0, f"Expected PC=0 on reset, got {harness.get_pc()}"
     assert harness.get_irq() == 0, f"Expected IRQ=0 on reset, got {harness.get_irq()}"
-    mac_status = harness.read_mac_status()
-    assert mac_status["fault_detected"] == 0, "MAC fault_detected must be 0 on reset"
-    assert mac_status["valid"] == 0, "MAC valid must be 0 on reset"
+    assert not any(harness.aes_state().values()), f"AES flags must be 0 on reset, got {harness.aes_state()}"
     dut._log.info("PASS: TC 4.1 Cold Boot Initialization verified cleanly")
 
 
@@ -104,15 +102,16 @@ async def test_t1_rst_mid_execution_reset(dut):
         ADDI(0, 0, 0),         # NOP
         ADDI(0, 0, 0),         # NOP
         # Loop back
-        0xFF40006F,            # JAL x0, -12 (back to 0)
+        JAL(0, -12),           # back to 0
     ]
     harness.load_program(program)
     await harness.reset(cycles=2)
-    await harness.run_cycles(15)
+    await harness.run_cycles(30)
 
-    # Assert synchronous reset
+    # Assert reset: rst_glitch_filter forwards it on the third edge, visible to the test one edge later
+    assert harness.read_reg(1) > 1, "counter loop is not running"
     dut.rst_n.value = 0
-    await ClockCycles(dut.clk, 3)
+    await ClockCycles(dut.clk, 4)
 
     assert harness.get_pc() == 0, f"PC must reset to 0 during active execution reset, got {harness.get_pc()}"
     dut.rst_n.value = 1
@@ -121,52 +120,47 @@ async def test_t1_rst_mid_execution_reset(dut):
 
 
 @cocotb.test()
-async def test_t1_rst_mid_mac_computation_reset(dut):
+async def test_t1_rst_mid_aes_encryption_reset(dut):
     """
-    TC 4.4: Reset during Active Secure MAC Computation.
+    TC 4.4: Reset during an active AES-256 encryption.
     Derivation:
-      Trigger MAC operation. While valid_d1 or valid_d2 is high, assert reset.
-      All internal arithmetic registers and valid pipelines must immediately clear to 0.
+      Write KEY0 and START, wait until the core is busy, then assert reset.
+      The key registers, round state, key schedule, DOUT and all status flags must read 0.
     """
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     harness = SoCE2EHarness(dut)
     await harness.reset()
 
-    if harness.is_axi:
-        core = dut.u_secure_mac_axi.u_secure_mac_core
-    else:
-        core = dut.u_mac
-
     program = [
         LUI(1, 0x80000),
-        ADDI(2, 0, 15),
-        ADDI(3, 0, 15),
-        SW(2, 0, 1),
-        SW(3, 4, 1),
-        SW(0, 8, 1),
-        ADDI(5, 0, 1),
-        SW(5, 12, 1),
+        ADDI(2, 0, 0x55),
+        SW(2, 0, 1),           # KEY0
+        ADDI(3, 0, 1),
+        SW(3, 0x40, 1),        # CTRL.START
         HALT,
     ]
     harness.load_program(program)
     await harness.reset(cycles=2)
 
-    # Wait for MAC start
-    while int(core.valid_d1.value) == 0:
+    core = dut.u_aes256_axi.u_aes_core
+    for _ in range(100):
         await RisingEdge(dut.clk)
+        if harness.aes_state()["busy"] and int(core.state_reg.value) != 0:
+            break
+    assert harness.aes_state()["busy"] == 1, "AES never became busy"
+    assert int(dut.u_aes256_axi.key_regs[0].value) == 0x55, "KEY0 was not written"
 
-    # Assert active-low reset right in middle of multiplication
     dut.rst_n.value = 0
-    await ClockCycles(dut.clk, 3)
+    await ClockCycles(dut.clk, 5)
 
-    assert int(core.valid_d1.value) == 0, "valid_d1 must clear to 0 on reset"
-    assert int(core.valid_d2.value) == 0, "valid_d2 must clear to 0 on reset"
-    assert int(core.valid.value) == 0, "valid must clear to 0 on reset"
-    assert int(core.fault_detected.value) == 0, "fault_detected must clear to 0 on reset"
+    assert int(dut.u_aes256_axi.key_regs[0].value) == 0, "KEY0 must clear on reset"
+    for name in ("state_reg", "ks_reg", "dout_reg"):
+        assert int(getattr(core, name).value) == 0, f"{name} must clear on reset"
+    assert not any(harness.aes_state().values()), f"AES flags must clear on reset, got {harness.aes_state()}"
 
     dut.rst_n.value = 1
     await ClockCycles(dut.clk, 2)
-    dut._log.info("PASS: TC 4.4 Mid-MAC Computation Reset verified cleanly")
+    dut._log.info("PASS: TC 4.4 Mid-Encryption Reset verified cleanly")
 
 
 @cocotb.test()

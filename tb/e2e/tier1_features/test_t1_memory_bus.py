@@ -93,7 +93,7 @@ async def test_t1_mem_crossbar_slave_routing(dut):
     TC 2.3: AXI4-Lite Interconnect Slave Address Routing.
     Derivation:
       Address 0x00000010 routes to Slave 0 (DMEM RAM).
-      Address 0x80000000 routes to Slave 1 (Secure MAC REG_A).
+      Address 0x80000000 routes to Slave 1 (AES-256 KEY0).
       Verify writes to both targets land in respective peripherals.
     """
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
@@ -106,10 +106,10 @@ async def test_t1_mem_crossbar_slave_routing(dut):
         ADDI(2, 0, 777),       # x2 = 777
         SW(2, 0, 1),           # DMEM[4] = 777
 
-        # Write to MAC REG_A (Slave 1)
-        LUI(3, 0x80000),       # x3 = 0x80000000 (MAC Base)
+        # Write to AES KEY0 (Slave 1)
+        LUI(3, 0x80000),       # x3 = 0x80000000 (AES base)
         ADDI(4, 0, 45),        # x4 = 45
-        SW(4, 0, 3),           # MAC REG_A = 45
+        SW(4, 0, 3),           # KEY0 = 45
 
         # Read back from DMEM
         LW(5, 0, 1),           # x5 = DMEM[4]
@@ -121,9 +121,8 @@ async def test_t1_mem_crossbar_slave_routing(dut):
 
     assert harness.read_dmem_word(4) == 777, f"DMEM[4] expected 777, got {harness.read_dmem_word(4)}"
     assert harness.read_reg(5) == 777, f"Reg x5 expected 777, got {harness.read_reg(5)}"
-    if harness.is_axi:
-        mac_reg_a = int(dut.u_secure_mac_axi.reg_mac_a.value)
-        assert mac_reg_a == 45, f"MAC REG_A expected 45, got {mac_reg_a}"
+    key0 = int(dut.u_aes256_axi.key_regs[0].value)
+    assert key0 == 45, f"AES KEY0 expected 45, got {key0}"
     dut._log.info("PASS: TC 2.3 AXI Interconnect Routing to Slaves verified cleanly")
 
 

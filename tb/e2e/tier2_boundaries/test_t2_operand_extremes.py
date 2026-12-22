@@ -19,7 +19,6 @@ from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, ClockCycles
 from tb.e2e.harness.soc_e2e_harness import (
     SoCE2EHarness,
-    MacGoldenModel,
     ADDI, ADD, SUB, SLL, SRL, SRA, BEQ, BNE, LUI,
     NOP, HALT
 )

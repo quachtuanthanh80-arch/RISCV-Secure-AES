@@ -1,28 +1,10 @@
-"""
-soc_e2e_harness.py
-=============================================================================
-Opaque-Box End-to-End Test Harness & Driver for Fault-Tolerant RISC-V Neural SoC.
-Interfaces with top_module_axi / top_module to:
-1. Backdoor load instruction memory (IMEM).
-2. Apply active-low synchronous resets and sub-cycle glitch stimulus.
-3. Observe architectural CPU registers, program counters, and Data Memory (DMEM).
-4. Stimulate hardware fault injection (SEU bit-flips, MBU clusters, control glitches).
-5. Poll and verify Secure MAC accelerator status and IRQ line.
-6. Provide golden reference models (Modulo-3 CED, Matrix Multiplication, MLP, TVLA).
-=============================================================================
-"""
+# soc_e2e_harness.py
+# Program loading, reset and register/DMEM/AES observation helpers for end-to-end tests of top_module_axi.
 
-import math
-import os
-import subprocess
-import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Dict, List, Union
 
-import cocotb
-from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge, Timer
-from cocotb_tools.runner import Icarus, get_runner
+from cocotb.triggers import ClockCycles, RisingEdge, Timer
 
 
 # ==============================================================================
@@ -258,14 +240,13 @@ def JALR(rd: int, rs1: int, offset: int) -> int:
 
 class SoCE2EHarness:
     """
-    Opaque-box test driver interfacing with the RISC-V Neural SoC.
-    Supports top_module_axi and top_module.
+    Test driver for top_module_axi.
     """
 
     def __init__(self, dut):
         self.dut = dut
         self.log = dut._log
-        self.is_axi = hasattr(dut, "u_dmem_axi")
+        dut.test_mode.value = 0
 
     async def reset(self, cycles: int = 5):
         """Assert active-low reset synchronously."""
@@ -319,17 +300,11 @@ class SoCE2EHarness:
 
     def read_dmem_word(self, word_addr: int) -> int:
         """Read 32-bit word from Data Memory RAM."""
-        if self.is_axi:
-            return int(self.dut.u_dmem_axi.u_ram.RAM[word_addr].value)
-        else:
-            return int(self.dut.u_dmem.RAM[word_addr].value)
+        return int(self.dut.u_dmem_axi.u_ram.RAM[word_addr].value)
 
     def write_dmem_word(self, word_addr: int, val: int):
         """Write 32-bit word into Data Memory RAM."""
-        if self.is_axi:
-            self.dut.u_dmem_axi.u_ram.RAM[word_addr].value = val & 0xFFFFFFFF
-        else:
-            self.dut.u_dmem.RAM[word_addr].value = val & 0xFFFFFFFF
+        self.dut.u_dmem_axi.u_ram.RAM[word_addr].value = val & 0xFFFFFFFF
 
     def get_pc(self) -> int:
         """Read current program counter in IF stage."""
@@ -371,244 +346,17 @@ class SoCE2EHarness:
                 return True
         return False
 
-    def inject_product_fault(self, bit: int = 3, check_active: bool = False):
-        """Inject single-bit upset into Secure MAC internal product register."""
-        if self.is_axi:
-            core = self.dut.u_secure_mac_axi.u_secure_mac_core
-        else:
-            core = self.dut.u_mac
-        try:
-            is_active = (int(core.valid_d2.value) == 1)
-        except (ValueError, TypeError):
-            is_active = False
-        if check_active and not is_active:
-            self.log.warning(
-                f"[E2E Harness] Warning: inject_product_fault invoked while valid_d2==0 (datapath pipeline stage not active!)"
-            )
-        orig_val = int(core.pipe_product.value)
-        core.pipe_product.value = orig_val ^ (1 << bit)
-        self.log.info(f"[E2E Harness] Injected bit-flip on pipe_product bit {bit}: 0x{orig_val:x} -> 0x{orig_val ^ (1 << bit):x}")
-
-    def inject_mbu_product_fault(self, mask: int = 0b1100, check_active: bool = False):
-        """Inject multi-bit upset into Secure MAC internal product register."""
-        if self.is_axi:
-            core = self.dut.u_secure_mac_axi.u_secure_mac_core
-        else:
-            core = self.dut.u_mac
-        try:
-            is_active = (int(core.valid_d2.value) == 1)
-        except (ValueError, TypeError):
-            is_active = False
-        if check_active and not is_active:
-            self.log.warning(
-                f"[E2E Harness] Warning: inject_mbu_product_fault invoked while valid_d2==0 (datapath pipeline stage not active!)"
-            )
-        orig_val = int(core.pipe_product.value)
-        core.pipe_product.value = orig_val ^ mask
-        self.log.info(f"[E2E Harness] Injected MBU mask 0x{mask:x} on pipe_product: 0x{orig_val:x} -> 0x{orig_val ^ mask:x}")
-
-    def read_mac_status(self) -> Dict[str, int]:
-        """Read internal status of Secure MAC core and wrapper."""
-        if self.is_axi:
-            core = self.dut.u_secure_mac_axi.u_secure_mac_core
-            sticky = int(self.dut.u_secure_mac_axi.status_fault_sticky.value)
-        else:
-            core = self.dut.u_mac
-            sticky = 0
-        return {
-            "valid": int(core.valid.value),
-            "fault_detected": int(core.fault_detected.value),
-            "rollback": int(core.rollback.value),
-            "disagreement": int(core.disagreement.value),
-            "sticky_fault": sticky,
-            "irq": self.get_irq(),
-            "accumulator": int(core.out.value),
-            "shadow_accumulator": int(core.shadow_accumulator.value),
-        }
-
-    def clear_mac_fault(self):
-        """Clear sticky fault register."""
-        if self.is_axi:
-            self.dut.u_secure_mac_axi.status_fault_sticky.value = 0
+    def aes_state(self) -> Dict[str, int]:
+        """Status flags of the AES-256 core."""
+        core = self.dut.u_aes256_axi.u_aes_core
+        return {name: int(getattr(core, f"{name}_q").value) for name in ("busy", "done", "fault_alert", "retry_occurred")}
 
 
 # ==============================================================================
-# 3. Pure Python Golden Models & Reference Oracles
+# 3. Cocotb Test Runner Helpers
 # ==============================================================================
-
-class MacGoldenModel:
-    """
-    Authoritative reference model for Secure MAC:
-    - INT8 x INT8 signed multiplication
-    - 32-bit Accumulation with 16-bit saturated/wrapped storage
-    - Modulo-3 Ring-Homomorphic Residue Check
-    - Shadow Accumulator Rollback Mechanism
-    """
-
-    def __init__(self, out_width: int = 16):
-        self.out_width = out_width
-        self.shadow_acc = 0
-        self.accumulator = 0
-
-    def compute(
-        self, a: int, b: int, c: int, fault_injected: bool = False
-    ) -> Tuple[int, bool, bool]:
-        """
-        Compute MAC operation:
-        Returns: (result_acc, fault_detected, rollback_asserted)
-        """
-        # Ensure signed inputs
-        a_s = self._to_signed(a, 8)
-        b_s = self._to_signed(b, 8)
-        c_s = self._to_signed(c, self.out_width)
-
-        # Mathematical product & accumulation
-        product = a_s * b_s
-        accum = product + c_s
-
-        # Modulo 3 residue calculation
-        r_a = (a_s % 3 + 3) % 3
-        r_b = (b_s % 3 + 3) % 3
-        r_c = (c_s % 3 + 3) % 3
-        expected_mod3 = ((r_a * r_b) + r_c) % 3
-        actual_mod3 = (accum % 3 + 3) % 3
-
-        disagreement = (expected_mod3 != actual_mod3) or fault_injected
-
-        if disagreement:
-            # Fault triggered -> Rollback to shadow
-            return self.shadow_acc, True, True
-        else:
-            self.shadow_acc = accum
-            self.accumulator = accum
-            return accum, False, False
-
-    @staticmethod
-    def _to_signed(val: int, bits: int) -> int:
-        mask = (1 << bits) - 1
-        val = val & mask
-        if val >= (1 << (bits - 1)):
-            return val - (1 << bits)
-        return val
-
-
-class MatrixMultiplierGolden:
-    """Golden matrix multiplication oracle for Embench-IoT benchmarks."""
-
-    @staticmethod
-    def matmult(A: List[List[int]], B: List[List[int]]) -> List[List[int]]:
-        N = len(A)
-        M = len(B[0])
-        K = len(B)
-        C = [[0 for _ in range(M)] for _ in range(N)]
-        for i in range(N):
-            for j in range(M):
-                total = 0
-                for k in range(K):
-                    total += A[i][k] * B[k][j]
-                C[i][j] = total
-        return C
-
-
-class TVLAEvaluator:
-    """Welch's t-test statistic evaluator for Side-Channel Power Analysis."""
-
-    @staticmethod
-    def compute_t_statistic(group_a: List[float], group_b: List[float]) -> float:
-        """
-        Compute Welch's t-test statistic:
-        t = (mean_a - mean_b) / sqrt(var_a / N_a + var_b / N_b)
-        """
-        n_a = len(group_a)
-        n_b = len(group_b)
-        if n_a < 2 or n_b < 2:
-            return 0.0
-
-        mean_a = sum(group_a) / n_a
-        mean_b = sum(group_b) / n_b
-
-        var_a = sum((x - mean_a) ** 2 for x in group_a) / (n_a - 1)
-        var_b = sum((x - mean_b) ** 2 for x in group_b) / (n_b - 1)
-
-        denom = math.sqrt((var_a / n_a) + (var_b / n_b))
-        if denom == 0.0:
-            return 0.0
-        return (mean_a - mean_b) / denom
-
-
-# ==============================================================================
-# 4. Cocotb Test Runner Helpers
-# ==============================================================================
-
-class IcarusTolerant(Icarus):
-    """Icarus runner that tolerates benign non-fatal SystemVerilog warnings and auto-includes headers."""
-
-    def build(self, **kwargs):
-        root_dir = Path(__file__).resolve().parents[3]
-        inc = root_dir / "rtl" / "include"
-        if "includes" in kwargs and kwargs["includes"]:
-            if inc not in kwargs["includes"]:
-                kwargs["includes"].append(inc)
-        else:
-            kwargs["includes"] = [inc]
-        return super().build(**kwargs)
-
-    def _execute(self, cmds, cwd=None):
-        for cmd in cmds:
-            self.log.info("Running command %s in directory %s", " ".join(str(c) for c in cmd), cwd)
-            proc = subprocess.run(cmd, cwd=cwd, env=self.env, capture_output=True, text=True)
-            if proc.stdout:
-                print(proc.stdout)
-            if proc.stderr:
-                print(proc.stderr, file=sys.stderr)
-            if proc.returncode != 0:
-                has_real_error = any(
-                    "error:" in line.lower() and "sorry:" not in line.lower()
-                    for line in (proc.stderr or "").split("\n")
-                )
-                vvp_path = cwd / "sim.vvp" if cwd else None
-                if has_real_error or (vvp_path and not vvp_path.exists()):
-                    raise subprocess.CalledProcessError(
-                        proc.returncode, cmd, output=proc.stdout, stderr=proc.stderr
-                    )
-                else:
-                    self.log.warning(
-                        "iverilog returned exit code %d but only warnings found, continuing...",
-                        proc.returncode,
-                    )
-
 
 def get_soc_axi_sources(root_dir: Path) -> List[Path]:
-    """Return canonical list of SoC RTL sources for top_module_axi."""
-    sources = [
-        root_dir / "rtl" / "security" / "rst_glitch_filter.sv",
-        root_dir / "rtl" / "cpu" / "alu.sv",
-        root_dir / "rtl" / "cpu" / "branch_cmp.sv",
-        root_dir / "rtl" / "cpu" / "control_unit.sv",
-        root_dir / "rtl" / "cpu" / "hazard_unit.sv",
-        root_dir / "rtl" / "cpu" / "hazard_unit_sva.sv",
-        root_dir / "rtl" / "cpu" / "imem.sv",
-        root_dir / "rtl" / "cpu" / "dmem.sv",
-        root_dir / "rtl" / "cpu" / "dmem_axi.v",
-        root_dir / "rtl" / "cpu" / "instruction_decoder.sv",
-        root_dir / "rtl" / "cpu" / "pipe_if_id.sv",
-        root_dir / "rtl" / "cpu" / "pipe_id_ex.sv",
-        root_dir / "rtl" / "cpu" / "pipe_ex_mem.sv",
-        root_dir / "rtl" / "cpu" / "pipe_mem_wb.sv",
-        root_dir / "rtl" / "cpu" / "regfile.sv",
-        root_dir / "rtl" / "cpu" / "riscv_cpu.sv",
-        root_dir / "rtl" / "bus" / "cpu_to_axi_master_sva.sv",
-        root_dir / "rtl" / "bus" / "cpu_to_axi_master.v",
-        root_dir / "rtl" / "bus" / "axi_interconnect_sva.sv",
-        root_dir / "rtl" / "bus" / "axi_interconnect_1m2s.v",
-        root_dir / "rtl" / "mac" / "secure_mac_sva.sv",
-        root_dir / "rtl" / "mac" / "ewma_tracker_sva.sv",
-        root_dir / "rtl" / "mac" / "ewma_tracker.sv",
-        root_dir / "rtl" / "mac" / "secure_mac.v",
-        root_dir / "rtl" / "mac" / "secure_mac_axi_sva.sv",
-        root_dir / "rtl" / "mac" / "secure_mac_axi.v",
-        root_dir / "rtl" / "top" / "top_module_axi.v",
-    ]
-    for src in sources:
-        assert src.exists(), f"Source file does not exist: {src}"
-    return sources
+    """RTL sources of top_module_axi, SVA checkers included."""
+    lines = (root_dir / "rtl" / "filelists" / "sim.f").read_text(encoding="utf-8").splitlines()
+    return [root_dir / line.strip() for line in lines if line.strip() and not line.strip().startswith(("//", "#"))]
