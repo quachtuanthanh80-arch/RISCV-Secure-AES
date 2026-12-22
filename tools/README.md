@@ -1,14 +1,19 @@
-# Automation Tools & Analysis Scripts
+# Công cụ
 
-Thư mục chứa các công cụ Python phục vụ tự động hóa kiểm tra RTL, linting, phân tích AST, và thực thi chiến dịch tiêm lỗi.
+| Script | Chức năng |
+|:--|:--|
+| [demo.py](demo.py) | Demo một lệnh: FIPS-197, firmware, tiêm lỗi trực tiếp |
+| [gates/](gates/) | Gate 1, 2, 2B, 3, Gate 5, quét flip-flop, demo lỗi (chạy trong WSL) |
+| [guards/run_guards.py](guards/run_guards.py) | Kiểm quy trình; `--affected` liệt kê gate cần chạy lại |
+| [run_vivado_ppa.py](run_vivado_ppa.py), [ppa_aes_table.py](ppa_aes_table.py) | Chạy Vivado và lập bảng PPA |
+| [fmeda_iso26262.py](fmeda_iso26262.py) | Chỉ số lỗi từ Gate 5 |
+| [fmeda_postroute.py](fmeda_postroute.py) | FMEDA theo diện tích post-route |
+| [mutate_rtl.py](mutate_rtl.py) | Mutation testing |
+| [check_corner_matrix.py](check_corner_matrix.py) | Độ phủ ca góc |
+| [linting/run_full_linter.py](linting/run_full_linter.py) | Kiểm cú pháp và elaboration bằng PySlang |
 
-## Danh mục Công cụ
+Test của các script này:
 
-| Tên Script | Mục đích | Cách sử dụng |
-| :--- | :--- | :--- |
-| [`plot_results.py`](file:///d:/NCKH/tools/plot_results.py) | **Vẽ đồ thị khoa học (300+ DPI Figures)**: Tự động đọc dữ liệu từ các file CSV và vẽ 4 biểu đồ / bản đồ nhiệt chất lượng cao cho bài báo IEEE. | `python tools/plot_results.py` |
-| [`exhaustive_fault_injection.py`](file:///d:/NCKH/tools/exhaustive_fault_injection.py) | **Chiến dịch tiêm lỗi toàn diện (81,000 ca)**: Đo lường Single-bit, Double-bit, Stuck-at, Multi-bit, xuất ma trận Heatmap 2D CSV và báo cáo Markdown. | `python tools/exhaustive_fault_injection.py` |
-| [`run_full_linter.py`](file:///d:/NCKH/tools/run_full_linter.py) | **Kiểm tra cú pháp & Elaboration RTL bằng PySlang**: Quét toàn bộ 15 file RTL để tìm lỗi cú pháp, vi phạm kiểu dữ liệu hoặc xung đột cổng. | `python tools/run_full_linter.py` |
-| [`inspect_rtl.py`](file:///d:/NCKH/tools/inspect_rtl.py) | **Trích xuất cây phân cấp thiết kế**: Quét AST và xuất ra file JSON phân cấp phần cứng. | `python tools/inspect_rtl.py` |
-| [`dump_tables.py`](file:///d:/NCKH/tools/dump_tables.py) | **Tự động sinh tài liệu cổng I/O**: Đọc file JSON phân cấp và sinh file [`docs/rtl_summary_tables.md`](file:///d:/NCKH/docs/rtl_summary_tables.md). | `python tools/dump_tables.py` |
-| [`detailed_sv_lint.py`](file:///d:/NCKH/tools/detailed_sv_lint.py) | **Linter chi tiết theo từng module**: Báo cáo cảnh báo và gợi ý tối ưu hóa code SystemVerilog. | `python tools/detailed_sv_lint.py` |
+```powershell
+python -m pytest tools
+```
