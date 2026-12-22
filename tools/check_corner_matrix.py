@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
-"""
-Corner Case Matrix Checker for NCKH RISC-V + Secure MAC Project.
-Validates tb/corner_cases/matrix.yaml against repository tests and known_failing.txt.
-"""
+# check_corner_matrix.py
+# Validates tb/corner_cases/matrix.yaml: every mapped test file exists, and stated gaps are counted as partial.
 
 import argparse
 import sys
@@ -55,6 +53,7 @@ def check_corner_matrix(strict: bool = False) -> int:
     print("-" * 80)
 
     covered = []
+    partial = []
     uncovered = []
     missing_test_files = []
 
@@ -71,6 +70,8 @@ def check_corner_matrix(strict: bool = False) -> int:
             if not test_path.exists():
                 missing_test_files.append((cid, test_path_str))
                 uncovered.append((cid, block, desc, f"File missing: {test_path_str}"))
+            elif c.get("gap"):
+                partial.append((cid, block, test_path_str, c["gap"]))
             else:
                 covered.append((cid, block, desc, test_path_str, coverpoint))
         else:
@@ -83,6 +84,12 @@ def check_corner_matrix(strict: bool = False) -> int:
     print("-" * 80)
     for cid, blk, desc, tpath, cp in covered:
         print(f"{cid:<12} | {blk:<10} | {tpath:<40} | {cp:<25}")
+
+    print("\n" + "=" * 80)
+    print(f"PARTIALLY COVERED CORNER CASES ({len(partial)}):")
+    print("=" * 80)
+    for cid, blk, tpath, gap in partial:
+        print(f"{cid:<12} | {blk:<10} | {tpath} | gap: {gap}")
 
     print("\n" + "=" * 80)
     print(f"UNCOVERED CORNER CASES ({len(uncovered)} remaining):")
@@ -98,7 +105,8 @@ def check_corner_matrix(strict: bool = False) -> int:
     cov_pct = (len(covered) / len(cases)) * 100.0 if cases else 0.0
     print(f"Total Defined Cases : {len(cases)}")
     print(f"Covered Cases       : {len(covered)} ({cov_pct:.1f}%)")
-    print(f"Uncovered Cases     : {len(uncovered)} ({100.0 - cov_pct:.1f}%)")
+    print(f"Partial Cases       : {len(partial)} ({len(partial) / len(cases) * 100.0:.1f}%)")
+    print(f"Uncovered Cases     : {len(uncovered)} ({len(uncovered) / len(cases) * 100.0:.1f}%)")
     print(f"Missing Test Files  : {len(missing_test_files)}")
 
     if missing_test_files:
@@ -107,8 +115,8 @@ def check_corner_matrix(strict: bool = False) -> int:
             print(f"  - {cid}: {tpath}", file=sys.stderr)
         return 1
 
-    if strict and len(uncovered) > 0:
-        print(f"\n[FAIL] Strict Mode Gate: {len(uncovered)} corner cases remain uncovered!", file=sys.stderr)
+    if strict and (uncovered or partial):
+        print(f"\n[FAIL] Strict Mode Gate: {len(uncovered)} uncovered and {len(partial)} partial corner cases remain!", file=sys.stderr)
         return 1
 
     print("\n[PASS] Corner case matrix is valid and verified against test suite baseline!")
