@@ -79,6 +79,8 @@ gate2() {
     python3 tb/verilator/gen_fips197_vectors.py "$BUILD/gate2_vectors.txt" || return 1
     for cfg in 0 1 2; do
         local log="$LOGDIR/gate2_golden_cfg${cfg}.log" mdir="$BUILD/obj_gate2_cfg${cfg}"
+        # A failed build must not leave the previous binary behind to run
+        rm -f "$mdir/Vaes256_axi"
         { echo "=== GATE 2: aes256_axi vs pycryptodome/cryptography golden, CFG_MODE=${cfg} ==="; stamp; } > "$log"
         verilator --cc --exe --build -j 0 -Wall -DSYNTHESIS --public-flat-rw -GCFG_MODE=${cfg} \
             -CFLAGS "-DTEST_CFG_MODE=${cfg}" -f rtl/filelists/synth.f --top-module aes256_axi \
@@ -98,6 +100,7 @@ gate2b() {
     { echo "=== GATE 2B: RV32I firmware HW vs SW benchmark ==="; stamp; } > "$log"
     for cfg in 0 1 2; do
         local mdir="$BUILD/obj_gate2b_cfg${cfg}"
+        rm -f "$mdir/Vtop_module_axi"
         echo "=== GATE 2B: top_module_axi (sim.f + live SVA) CFG_MODE=${cfg} ===" >> "$log"
         verilator --cc --exe --build -j 0 -Wall --assert --public-flat-rw -GCFG_MODE=${cfg} \
             -f rtl/filelists/sim.f --top-module top_module_axi \
@@ -119,6 +122,7 @@ gate3() {
             local fi_def="" fi_tag="NO_FI"
             [ "$fi" -eq 1 ] && fi_def="-DENABLE_FI_DEMO" && fi_tag="FI_DEMO"
             local mdir="$BUILD/obj_gate3_cfg${cfg}_fi${fi}"
+            rm -f "$mdir/Vaes256_axi"
             echo "=== GATE 3 aes256_axi CFG_MODE=${cfg} ${fi_tag} ===" >> "$log"
             verilator --cc --exe --build -j 0 -Wall -DSYNTHESIS $fi_def --public-flat-rw -GCFG_MODE=${cfg} \
                 -CFLAGS "-DTEST_CFG_MODE=${cfg} -DTEST_ENABLE_FI_DEMO=${fi}" \
@@ -129,6 +133,7 @@ gate3() {
     done
     echo "=== GATE 3 interconnect + dmem_axi + aes256_axi (live SVA, CFG_MODE=1) ===" >> "$log"
     local mdir="$BUILD/obj_gate3_xbar"
+    rm -f "$mdir/Vtb_xbar_wrap"
     verilator --cc --exe --build -j 0 -Wall -GCFG_MODE=1 \
         -f rtl/filelists/sim.f tb/verilator/tb_xbar_wrap.sv --top-module tb_xbar_wrap \
         tb/verilator/tb_xbar_gate3.cpp --Mdir "$mdir" >> "$log" 2>&1 || fail=1
