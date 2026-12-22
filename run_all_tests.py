@@ -1,6 +1,6 @@
 """
 Master Test Runner for riscv-secure-aes.
-Runs the Phase 3 gates (firmware build + WSL Verilator Gate 1/2/2B/3), the CPU/bus cocotb suites,
+Runs the Phase 3 gates (firmware build + Verilator Gate 1/2/2B/3, through WSL on Windows), the CPU/bus cocotb suites,
 SymbiYosys formal (unless --skip-heavy) and the corner-case matrix audit.
 """
 
@@ -10,7 +10,16 @@ import os
 import subprocess
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PurePath
+
+
+def gates_command(root: PurePath, platform: str) -> list[str]:
+    """The Verilator gates need a Linux shell: WSL on Windows, the current shell elsewhere."""
+    script = root / "tools" / "gates" / "run_phase3_gates.sh"
+    if platform != "win32":
+        return ["bash", str(script), "all"]
+    linux_path = f"/mnt/{script.drive[0].lower()}{script.as_posix()[2:]}"
+    return ["wsl", "-d", "Ubuntu", "--", "bash", linux_path, "all"]
 
 
 def _run_subprocess_worker(payload: tuple[str, list[str], str, dict[str, str]]) -> tuple[str, bool, float, str]:
@@ -58,15 +67,13 @@ def main() -> int:
     env["SIM"] = args.sim
     env["WAVES"] = args.waves
 
-    gates_cmd = ["wsl", "-d", "Ubuntu", "--", "bash", "/mnt/d/NCKH/tools/gates/run_phase3_gates.sh"]
-
     stage_a_pre = [
         ("0. Runner Gate Integrity Verification (check_gate)", py_cmd + [str(root_dir / "tools" / "check_gate.py")]),
         ("1a. PySlang RTL Linter & Elaboration Check", py_cmd + [str(root_dir / "tools" / "linting" / "run_full_linter.py")]),
         ("0b. Unit tests of the tools", py_cmd + ["-m", "pytest", "-q", str(root_dir / "tools")]),
         ("0c. Corner-case matrix consistency", py_cmd + [str(root_dir / "tools" / "check_corner_matrix.py")]),
         ("1. Gate 2B firmware build + size/ISA audit (RV32I -O2)", py_cmd + [str(root_dir / "sw" / "build_bench.py")]),
-        ("2. Gate 1/2/2B/3 Verilator lint, FIPS-197 golden, firmware bench, AXI negative", gates_cmd + ["all"]),
+        ("2. Gate 1/2/2B/3 Verilator lint, FIPS-197 golden, firmware bench, AXI negative", gates_command(root_dir, sys.platform)),
     ]
     guards = root_dir / "tools" / "guards" / "run_guards.py"
     if guards.exists():  # process guards are not part of the public source tree
