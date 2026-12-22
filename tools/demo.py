@@ -4,7 +4,7 @@
 
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -19,16 +19,19 @@ class Step(NamedTuple):
     show: tuple[str, ...] = ()
 
 
-def wsl(script: str) -> list[str]:
-    drive, rest = ROOT.as_posix().split(":", 1)
+def linux_shell(script: str, root: PurePath = ROOT, platform: str = sys.platform) -> list[str]:
+    path = root.as_posix()
+    if platform != "win32":
+        return ["bash", "-c", f"cd '{path}' && {script}"]
+    drive, rest = path.split(":", 1)
     return ["wsl", "-d", "Ubuntu", "--", "bash", "-c", f"cd '/mnt/{drive.lower()}{rest}' && {script}"]
 
 
 STEPS = [
-    Step("NIST FIPS-197 / KAT (Gate 2)", wsl("bash tools/gates/run_phase3_gates.sh 2"), ("PHASE3_GATES_EXIT=0",), ("TOTAL pass=",)),
+    Step("NIST FIPS-197 / KAT (Gate 2)", linux_shell("bash tools/gates/run_phase3_gates.sh 2"), ("PHASE3_GATES_EXIT=0",), ("TOTAL pass=",)),
     Step("Build RV32I firmware", [sys.executable, str(ROOT / "sw" / "build_bench.py")], ()),
-    Step("Firmware HW vs SW (Gate 2B)", wsl("bash tools/gates/run_phase3_gates.sh 2b"), ("PHASE3_GATES_EXIT=0",), ("BENCH_COLD", "BENCH_WARM")),
-    Step("Live fault demo (CFG 1)", wsl("bash tools/gates/run_fi_demo.sh 1"), ("FI_DEMO_PASS",), ("DEMO_NO", "DEMO_TRANSIENT", "DEMO_HELD")),
+    Step("Firmware HW vs SW (Gate 2B)", linux_shell("bash tools/gates/run_phase3_gates.sh 2b"), ("PHASE3_GATES_EXIT=0",), ("BENCH_COLD", "BENCH_WARM")),
+    Step("Live fault demo (CFG 1)", linux_shell("bash tools/gates/run_fi_demo.sh 1"), ("FI_DEMO_PASS",), ("DEMO_NO", "DEMO_TRANSIENT", "DEMO_HELD")),
 ]
 
 
