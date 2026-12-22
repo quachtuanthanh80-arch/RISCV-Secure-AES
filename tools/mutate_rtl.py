@@ -248,21 +248,17 @@ def test_hazard_unit_mutants(mut_dir: Path) -> List[Tuple[str, str, bool, str]]:
         ]
     ]
 
-    for mid, (desc, tgt, rep) in muts.items():
-        if tgt not in src:
-            results.append((mid, f"hazard_unit: {desc}", False, "Target string not matched"))
-            continue
-
+    def judge(hazard_src: str) -> Tuple[bool, str]:
+        """Builds the redteam CPU testbench around one hazard_unit source and fuzzes it against the ISS."""
         mut_sv = mut_dir / "hazard_unit.sv"
-        mut_sv.write_text(src.replace(tgt, rep), encoding="utf-8")
+        mut_sv.write_text(hazard_src, encoding="utf-8")
 
-        # Compile mutated CPU
         vvp_file = mut_dir / "mut_cpu.vvp"
-        cmd_compile = ["iverilog", "-g2012", "-o", str(vvp_file), str(mut_sv)] + files
+        cmd_compile = ["iverilog", "-g2012", "-I", str(REPO_ROOT / "rtl" / "include"), "-o", str(vvp_file),
+                       "-s", "tb", str(cpu_dir / "tb.sv"), str(mut_sv)] + files
         r_comp = subprocess.run(cmd_compile, cwd=mut_dir, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r_comp.returncode != 0:
-            results.append((mid, f"hazard_unit: {desc}", True, "Compile error"))
-            continue
+            return False, "Baseline failed: compile error (not a kill)"
 
         # Run 30 fuzz test seeds to verify detection
         caught = False
@@ -294,6 +290,18 @@ def test_hazard_unit_mutants(mut_dir: Path) -> List[Tuple[str, str, bool, str]]:
                 reason = "Caught by Fuzz ISS Mismatch"
                 break
 
+        return caught, reason
+
+    # The unmutated design must pass the same judge, otherwise every kill below would be vacuous.
+    base_caught, base_reason = judge(src)
+    if base_caught or base_reason != "Survived":
+        return [("HZ_BASE", "hazard_unit: unmutated baseline", False, f"Baseline failed: {base_reason}")]
+
+    for mid, (desc, tgt, rep) in muts.items():
+        if tgt not in src:
+            results.append((mid, f"hazard_unit: {desc}", False, "Target string not matched"))
+            continue
+        caught, reason = judge(src.replace(tgt, rep))
         results.append((mid, f"hazard_unit: {desc}", caught, reason))
 
     return results
@@ -334,6 +342,11 @@ def test_alu_mutants(mut_dir: Path) -> List[Tuple[str, str, bool, str]]:
             "4'b0100: result = a | b;",
         ),
     }
+
+    base_alu = mut_dir / "alu.sv"
+    base_alu.write_text(src, encoding="utf-8")
+    if not run_iverilog_test([base_alu, tb_path], "tb_alu", mut_dir):
+        return [("ALU_BASE", "alu: unmutated baseline", False, "Baseline failed: tb_alu")]
 
     for mid, (desc, tgt, rep) in muts.items():
         if tgt not in src:

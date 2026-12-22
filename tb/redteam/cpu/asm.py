@@ -22,7 +22,7 @@ def csrrs(rd,csr,rs1): return I(csr,rs1,2,rd,0x73)
 MRET=0x30200073
 MSTATUS,MIE,MTVEC,MEPC,MCAUSE=0x300,0x304,0x305,0x341,0x342
 
-import subprocess, os
+import subprocess, os, tempfile
 from pathlib import Path
 
 CPU_DIR = Path(__file__).resolve().parent
@@ -31,8 +31,12 @@ SIM_BUILD = ROOT_DIR / "sim_build" / "redteam"
 SIM_BUILD.mkdir(parents=True, exist_ok=True)
 SIM_VVP = SIM_BUILD / "cpu_sim.vvp"
 
+_compiled = False
+
 def ensure_compiled():
-    if not SIM_VVP.exists():
+    # Rebuild once per process: a leftover SIM_VVP from an older RTL revision must never be reused.
+    global _compiled
+    if not _compiled:
         rtl_cpu = ROOT_DIR / "rtl" / "cpu"
         cmd = [
             "iverilog", "-g2012", "-I", str(ROOT_DIR / "rtl" / "include"),
@@ -48,20 +52,23 @@ def ensure_compiled():
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode != 0:
             raise RuntimeError(f"Failed to compile CPU simulation: {r.stderr}")
+        _compiled = True
 
 def run(prog, plus=(), name="t"):
     ensure_compiled()
     words = [NOP] * 64
     for k, v in prog.items():
         words[k] = v
-    hex_path = SIM_BUILD / "prog.hex"
-    hex_path.write_text("\n".join("%08x" % (w & 0xffffffff) for w in words) + "\n", encoding="utf-8")
-    out = subprocess.run(
-        ["vvp", str(SIM_VVP)] + ["+" + p for p in plus],
-        cwd=SIM_BUILD,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace"
-    ).stdout
+    # A private directory per run keeps prog.hex apart, so runs may execute in parallel.
+    with tempfile.TemporaryDirectory(dir=SIM_BUILD, prefix="run_") as run_dir:
+        hex_path = Path(run_dir) / "prog.hex"
+        hex_path.write_text("\n".join("%08x" % (w & 0xffffffff) for w in words) + "\n", encoding="utf-8")
+        out = subprocess.run(
+            ["vvp", str(SIM_VVP)] + ["+" + p for p in plus],
+            cwd=run_dir,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace"
+        ).stdout
     return out

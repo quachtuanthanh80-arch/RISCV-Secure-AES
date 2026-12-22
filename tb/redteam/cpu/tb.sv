@@ -6,7 +6,6 @@ module tb;
   wire reg_write; wire [4:0] rd_addr, rs1_addr, rs2_addr; wire [31:0] alu_out, pc, pc_next; wire mem_read;
   riscv_cpu u_cpu(.clk(clk),.rst_n(rst_n),.mem_addr(mem_addr),.mem_write(mem_write),.mem_wdata(mem_wdata),
     .mem_valid(mem_valid),.mem_ready(mem_ready),.mem_rdata(mem_rdata),
-    .mac_start(),.mac_a(),.mac_b(),.mac_c(),.mac_out(16'd0),.mac_fault(1'b0),.mac_valid(1'b0),.mac_rollback(1'b0),
     .irq(irq),.reg_write(reg_write),.rd_addr(rd_addr),.rs1_addr(rs1_addr),.rs2_addr(rs2_addr),.alu_out(alu_out),
     .pc(pc),.mem_read(mem_read),.pc_next(pc_next));
   reg [31:0] dm [0:255];

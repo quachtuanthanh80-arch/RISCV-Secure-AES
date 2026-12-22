@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 # Paths setup
@@ -75,52 +76,32 @@ def run_vvp(vvp_path, plusargs=None, cwd=None):
 # Check Implementations
 # -----------------------------------------------------------------------------
 
-def check_cpu_fuzz_lat0():
+def fuzz_seed_mismatches(seed, lat):
+    prog, ops = fuzz.gen(seed)
+    sr, sm = fuzz.sim(prog, [f"LAT={lat}", f"NCYC={len(prog)*5+40}"])
+    mr, mm = fuzz.model(prog, ops)
+    diff_r = any(sr[k] != mr[k] for k in range(1, 32))
+    diff_m = any(sm.get(k, 0) != mm.get(k, 0) for k in set(sm) | set(mm))
+    return diff_r or diff_m
+
+
+def run_cpu_fuzz(lat, n_seeds=150):
     asm.ensure_compiled()
-    mismatches = 0
-    N = 150
-    for seed in range(N):
-        prog, ops = fuzz.gen(seed)
-        sr, sm = fuzz.sim(prog, [f"LAT=0", f"NCYC={len(prog)*5+40}"])
-        mr, mm = fuzz.model(prog, ops)
-        diff_r = [(k, hex(sr[k]), hex(mr[k])) for k in range(1, 8) if sr[k] != mr[k]]
-        diff_m = [(k, hex(sm.get(k, 0)), hex(mm.get(k, 0))) for k in set(sm) | set(mm) if sm.get(k, 0) != mm.get(k, 0)]
-        if diff_r or diff_m:
-            mismatches += 1
-    passed = (mismatches == 0)
-    return passed, f"mismatches: {mismatches}/{N}"
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        mismatches = sum(pool.map(lambda seed: fuzz_seed_mismatches(seed, lat), range(n_seeds)))
+    return mismatches == 0, f"mismatches: {mismatches}/{n_seeds} (target: 0)"
+
+
+def check_cpu_fuzz_lat0():
+    return run_cpu_fuzz(0)
 
 
 def check_cpu_fuzz_lat1():
-    asm.ensure_compiled()
-    mismatches = 0
-    N = 150
-    for seed in range(N):
-        prog, ops = fuzz.gen(seed)
-        sr, sm = fuzz.sim(prog, [f"LAT=1", f"NCYC={len(prog)*5+40}"])
-        mr, mm = fuzz.model(prog, ops)
-        diff_r = [(k, hex(sr[k]), hex(mr[k])) for k in range(1, 8) if sr[k] != mr[k]]
-        diff_m = [(k, hex(sm.get(k, 0)), hex(mm.get(k, 0))) for k in set(sm) | set(mm) if sm.get(k, 0) != mm.get(k, 0)]
-        if diff_r or diff_m:
-            mismatches += 1
-    passed = (mismatches == 0)
-    return passed, f"mismatches: {mismatches}/{N} (target: 0)"
+    return run_cpu_fuzz(1)
 
 
 def check_cpu_fuzz_lat3():
-    asm.ensure_compiled()
-    mismatches = 0
-    N = 150
-    for seed in range(N):
-        prog, ops = fuzz.gen(seed)
-        sr, sm = fuzz.sim(prog, [f"LAT=3", f"NCYC={len(prog)*5+40}"])
-        mr, mm = fuzz.model(prog, ops)
-        diff_r = [(k, hex(sr[k]), hex(mr[k])) for k in range(1, 8) if sr[k] != mr[k]]
-        diff_m = [(k, hex(sm.get(k, 0)), hex(mm.get(k, 0))) for k in set(sm) | set(mm) if sm.get(k, 0) != mm.get(k, 0)]
-        if diff_r or diff_m:
-            mismatches += 1
-    passed = (mismatches == 0)
-    return passed, f"mismatches: {mismatches}/{N} (target: 0)"
+    return run_cpu_fuzz(3)
 
 
 def check_cpu_01_csr_raw():
