@@ -107,7 +107,7 @@ static Result run(Vswaes_ft* d, const Work& w, long inj, uint8_t* p, uint8_t m, 
 }
 
 // Checks the wrapper before measuring: a single datapath fault, a second fault during the retry, and zeroization on alert.
-static int selftest(Vswaes_ft* d, const Work& w, const Result& g, uint8_t* p, int prot) {
+static int selftest(Vswaes_ft* d, const Work& w, const Result& g, const std::vector<Reg>& R, uint8_t* p, int prot) {
     int bad = 0;
     long alerts = 0;
     long mid = (g.phase_end[BLOCK_LOAD] + g.phase_end[ENCRYPT]) / 2;
@@ -124,7 +124,20 @@ static int selftest(Vswaes_ft* d, const Work& w, const Result& g, uint8_t* p, in
         if (left) { printf("SELFTEST_FAIL not_zeroized cycle=%ld\n", c2); bad++; }
     }
     if (prot && !alerts) { printf("SELFTEST_FAIL no_alert\n"); bad++; }
-    printf("SELFTEST %s prot=%d single=%s alerts=%ld\n", bad ? "FAIL" : "PASS", prot, OUTCOME[one], alerts);
+    // Interface faults: inputs are hit just before use, the result between two reads.
+    struct { const char* n; long at; Outcome want; } hit[] = {
+        {"if.key_reg", g.phase_end[KEY_LOAD], IFP ? DETECTED : SILENT_WRONG}, {"if.keylen_reg", g.phase_end[KEY_LOAD], IFP ? DETECTED : SILENT_WRONG},
+        {"if.block_reg", g.phase_end[BLOCK_LOAD], IFP ? DETECTED : SILENT_WRONG}, {"if.result_reg", g.phase_end[READ] - 2, IFP ? RECOVERED : SILENT_MIXED}};
+    for (auto& h : hit) {
+        uint8_t* q = nullptr;
+        for (auto& x : R) if (x.n == h.n) q = x.p;
+        Outcome got = run(d, w, h.at, q, 1).sw_fixed;
+        uint32_t left = 0;
+        for (int i = 0; i < 8; i++) left |= TOP(key_reg)[i];
+        bool wiped = h.want != DETECTED || !left;
+        if (got != h.want || !wiped) { printf("SELFTEST_FAIL %s want=%s got=%s wiped=%d\n", h.n, OUTCOME[h.want], OUTCOME[got], wiped); bad++; }
+    }
+    printf("SELFTEST %s ifp=%d prot=%d single=%s alerts=%ld\n", bad ? "FAIL" : "PASS", IFP, prot, OUTCOME[one], alerts);
     return bad ? 1 : 0;
 }
 
@@ -168,6 +181,9 @@ int main(int argc, char** argv) {
     ADD("wrap.st_q", st_q, 3, 8) ADD("wrap.op_q", op_q, 2, 8) ADD("wrap.core_rst_q", core_rst_q, 1, 8)
     ADD("wrap.retry_used_q", retry_used_q, 1, 8) ADD("wrap.retry_occurred_q", retry_occurred_q, 1, 8) ADD("wrap.alert_q", alert_q, 1, 8)
     CORE("a.", A)
+#if IFP
+    ADD("if.key_par", key_par, 32, 4) ADD("if.block_par", block_par, 16, 4) ADD("if.cfg_par", cfg_par, 1, 8) ADD("if.result_par", result_par, 16, 16)
+#endif
 #if PROT == 1
     ADD("a.core.result_valid_par", A(result_valid_par), 1, 8) ADD("a.core.ready_par", A(ready_par), 1, 8)
     ADD("a.core.aes_core_ctrl_par", A(aes_core_ctrl_par), 1, 8)
@@ -187,10 +203,10 @@ int main(int argc, char** argv) {
     for (auto& x : R) bits += x.bits;
     Result g = run(d, w, -1, nullptr, 0);
     if (g.block != CORRECT || g.sw_now != CORRECT || g.sw_fixed != CORRECT) { printf("FAULT_FREE_FAIL prot=%d commit=%d\n", prot, commit); return 1; }
-    printf("prot=%d commit=%d workload=%d bits=%ld key_load=%ld key_expand=%ld block_load=%ld encrypt=%ld read=%ld end=%ld\n", prot, commit, wl, bits,
+    printf("ifp=%d prot=%d commit=%d workload=%d bits=%ld key_load=%ld key_expand=%ld block_load=%ld encrypt=%ld read=%ld end=%ld\n", IFP, prot, commit, wl, bits,
            g.phase_end[0], g.phase_end[1], g.phase_end[2], g.phase_end[3], g.phase_end[4], g.end);
     if (std::string(argv[4]) == "selftest") {
-        for (auto& x : R) if (x.n == "a.enc.block_w0_reg") return selftest(d, w, g, x.p, prot);
+        for (auto& x : R) if (x.n == "a.enc.block_w0_reg") return selftest(d, w, g, R, x.p, prot);
         return 2;
     }
     FILE* csv = fopen(argv[4], "w");
@@ -208,7 +224,7 @@ int main(int argc, char** argv) {
             }
         }
         for (auto& [k, v] : n)
-            fprintf(csv, "%d,%d,%s,%s,%d,0,%s,%s,%s,%s,%ld\n", prot, wl, commit ? "commit" : "live", x.n.c_str(), x.bits, PHASE[std::get<0>(k)],
+            fprintf(csv, "%d,%d,%s,%s,%d,0,%s,%s,%s,%s,%ld\n", prot, wl, (std::string(commit ? "commit" : "live") + (IFP ? "_if" : "")).c_str(), x.n.c_str(), x.bits, PHASE[std::get<0>(k)],
                     OUTCOME[std::get<1>(k)], OUTCOME[std::get<2>(k)], OUTCOME[std::get<3>(k)], v);
     }
     fclose(csv);

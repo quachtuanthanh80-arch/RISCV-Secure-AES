@@ -1,11 +1,12 @@
 // swaes_ft.sv
-// Register wrapper around secworks/aes with no protection, parity or duplication, one automatic retry and two result policies.
+// Register wrapper around secworks/aes: selectable core protection, result policy and interface parity, with one automatic retry.
 
 `default_nettype none
 
 module swaes_ft #(
     parameter int PROT   = 0,  // 0: none, 1: parity core, 2: two unmodified cores compared at their outputs
-    parameter int COMMIT = 0   // 0: result follows the core and checks never stop, 1: result latched on completion, checks only while busy
+    parameter int COMMIT = 0,  // 0: result follows the core and checks never stop, 1: result latched on completion, checks only while busy
+    parameter int IFP    = 0   // 1: byte parity on the key, block, configuration and result registers
 ) (
     input  wire         clk,
     input  wire         reset_n,
@@ -30,6 +31,20 @@ module swaes_ft #(
     st_e          st_q;
     op_e          op_q;
     logic         core_rst_q, retry_used_q, retry_occurred_q, alert_q;
+
+    // Parity of the interface registers, taken from the bus data so that it covers the whole stay in the register.
+    logic [3:0]   key_par [0:7];
+    logic [3:0]   block_par [0:3];
+    logic         cfg_par;
+    logic [15:0]  result_par;
+
+    function automatic logic [3:0] par32(input logic [31:0] x);
+        par32 = {^x[31:24], ^x[23:16], ^x[15:8], ^x[7:0]};
+    endfunction
+
+    function automatic logic [15:0] par128(input logic [127:0] x);
+        par128 = {par32(x[127:96]), par32(x[95:64]), par32(x[63:32]), par32(x[31:0])};
+    endfunction
 
     wire [255:0] key   = {key_reg[0], key_reg[1], key_reg[2], key_reg[3], key_reg[4], key_reg[5], key_reg[6], key_reg[7]};
     wire [127:0] block = {block_reg[0], block_reg[1], block_reg[2], block_reg[3]};
@@ -69,12 +84,32 @@ module swaes_ft #(
 
     wire busy      = (st_q != ST_RUN) || !core_ready || init_req_q || next_req_q;
     wire finishing = core_valid && !valid_reg;
-    wire err       = core_fault && !core_rst_q && !alert_q && ((COMMIT == 0) || busy || finishing);
+
+    logic key_bad, block_bad;
+    always_comb begin
+        key_bad   = 1'b0;
+        block_bad = 1'b0;
+        for (int i = 0; i < 8; i++) key_bad |= par32(key_reg[i]) != key_par[i];
+        for (int i = 0; i < 4; i++) block_bad |= par32(block_reg[i]) != block_par[i];
+    end
+
+    // Inputs are checked while the core uses them. They cannot be recomputed, so the only safe reaction is an alert.
+    wire key_use    = ((op_q == OP_INIT) && !core_ready) || (st_q == ST_REINIT) || (st_q == ST_WAIT_KEY);
+    wire block_use  = (op_q == OP_NEXT) && !core_ready && (st_q == ST_RUN);
+    wire cfg_bad    = (op_q != OP_NONE) && ((encdec_reg ^ keylen_reg) != cfg_par);
+    wire input_err  = (IFP != 0) && !alert_q && ((key_use && key_bad) || (block_use && block_bad) || cfg_bad);
+    wire result_bad = (IFP != 0) && (par128(result_reg) != result_par);
+    wire core_err   = core_fault && ((COMMIT == 0) || busy || finishing);
+    wire err        = (core_err || result_bad) && !core_rst_q && !alert_q;
 
     always_ff @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin
             for (int i = 0; i < 8; i++) key_reg[i] <= 32'h0;
             for (int i = 0; i < 4; i++) block_reg[i] <= 32'h0;
+            for (int i = 0; i < 8; i++) key_par[i] <= 4'h0;
+            for (int i = 0; i < 4; i++) block_par[i] <= 4'h0;
+            cfg_par          <= 1'b0;
+            result_par       <= 16'h0;
             encdec_reg       <= 1'b0;
             keylen_reg       <= 1'b0;
             init_req_q       <= 1'b0;
@@ -104,19 +139,30 @@ module swaes_ft #(
                     init_req_q <= write_data[0];
                     next_req_q <= write_data[1];
                 end
-                if (address == ADDR_CONFIG) {keylen_reg, encdec_reg} <= write_data[1:0];
-                if (address[7:3] == 5'b00010) key_reg[address[2:0]] <= write_data;
-                if (address[7:2] == 6'b001000) block_reg[address[1:0]] <= write_data;
+                if (address == ADDR_CONFIG) begin
+                    {keylen_reg, encdec_reg} <= write_data[1:0];
+                    cfg_par                  <= ^write_data[1:0];
+                end
+                if (address[7:3] == 5'b00010) begin
+                    key_reg[address[2:0]] <= write_data;
+                    key_par[address[2:0]] <= par32(write_data);
+                end
+                if (address[7:2] == 6'b001000) begin
+                    block_reg[address[1:0]] <= write_data;
+                    block_par[address[1:0]] <= par32(write_data);
+                end
             end
 
             if (COMMIT == 0) begin
                 valid_reg  <= core_valid && (st_q == ST_RUN);
                 result_reg <= core_valid && (st_q == ST_RUN) ? core_result : 128'h0;
+                result_par <= core_valid && (st_q == ST_RUN) ? par128(core_result) : 16'h0;
             end else if (accept_init || accept_next) begin
                 valid_reg <= 1'b0;
             end else if (finishing && (st_q == ST_RUN)) begin
                 valid_reg  <= 1'b1;
                 result_reg <= core_result;
+                result_par <= par128(core_result);
             end
 
             case (st_q)
@@ -131,21 +177,22 @@ module swaes_ft #(
             endcase
 
             // Last assignments win: a detected fault overrides everything above.
-            if (err) begin
+            if (err || input_err) begin
                 valid_reg  <= 1'b0;
                 result_reg <= 128'h0;
+                result_par <= 16'h0;
                 core_rst_q <= 1'b1;
                 st_q       <= ST_RESET;
-                if ((op_q != OP_NONE) && !accept_init) begin
-                    if (retry_used_q) begin
-                        alert_q <= 1'b1;
-                        op_q    <= OP_NONE;
-                        for (int i = 0; i < 8; i++) key_reg[i] <= 32'h0;
-                        for (int i = 0; i < 4; i++) block_reg[i] <= 32'h0;
-                    end else begin
-                        retry_used_q     <= 1'b1;
-                        retry_occurred_q <= 1'b1;
-                    end
+                if (input_err || (retry_used_q && (op_q != OP_NONE) && !accept_init)) begin
+                    alert_q <= 1'b1;
+                    op_q    <= OP_NONE;
+                    for (int i = 0; i < 8; i++) key_reg[i] <= 32'h0;
+                    for (int i = 0; i < 4; i++) block_reg[i] <= 32'h0;
+                    for (int i = 0; i < 8; i++) key_par[i] <= 4'h0;
+                    for (int i = 0; i < 4; i++) block_par[i] <= 4'h0;
+                end else if ((op_q != OP_NONE) && !accept_init) begin
+                    retry_used_q     <= 1'b1;
+                    retry_occurred_q <= 1'b1;
                 end
             end
         end
