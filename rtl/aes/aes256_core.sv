@@ -372,24 +372,35 @@ module aes256_core #(
             assign state_b_chk   = state_b_reg ^ ((st_inj_par1 || fi_par_inj) ? 128'h1 : 128'h0);
             assign ks_b_chk      = ks_b_reg    ^ (st_inj_par1 ? 256'h1 : 256'h0);
             assign dout_b_chk    = dout_b_reg  ^ ((st_inj_par1 || st_inj_par2) ? 128'h1 : 128'h0);
+
+            // Lockstep comparison in 32-bit slices: one 256-bit compare maps to a 22-CARRY4 chain that misses 10 ns
+            (* keep = "true" *) logic [3:0] state_ne, dout_ne;
+            (* keep = "true" *) logic [7:0] ks_ne;
+            for (gb = 0; gb < 8; gb++) begin : gen_cmp_slice
+                assign ks_ne[gb] = (ks_reg[32*gb +: 32] != ks_b_chk[32*gb +: 32]);
+                if (gb < 4) begin : gen_cmp_128
+                    assign state_ne[gb] = (state_reg[32*gb +: 32] != state_b_chk[32*gb +: 32]);
+                    assign dout_ne[gb]  = (dout_reg[32*gb +: 32]  != dout_b_chk[32*gb +: 32]);
+                end
+            end
 `ifdef VERILATOR_FI
             logic fi_dmr_err_state_sa0 = 1'b0, fi_dmr_err_state_sa1 = 1'b0;
             logic fi_dmr_err_ks_sa0    = 1'b0, fi_dmr_err_ks_sa1    = 1'b0;
             logic fi_dmr_err_dout_sa0  = 1'b0, fi_dmr_err_dout_sa1  = 1'b0;
             logic fi_dmr_fault_sa0     = 1'b0, fi_dmr_fault_sa1     = 1'b0;
             logic dmr_err_state_raw, dmr_err_ks_raw, dmr_err_dout_raw, dmr_fault_comb;
-            assign dmr_err_state_raw = !fi_latent_mask && (state_reg != state_b_chk);
-            assign dmr_err_ks_raw    = !fi_latent_mask && (ks_reg    != ks_b_chk);
-            assign dmr_err_dout_raw  = !fi_latent_mask && (dout_reg  != dout_b_chk);
+            assign dmr_err_state_raw = !fi_latent_mask && (|state_ne);
+            assign dmr_err_ks_raw    = !fi_latent_mask && (|ks_ne);
+            assign dmr_err_dout_raw  = !fi_latent_mask && (|dout_ne);
             assign dmr_err_state     = (dmr_err_state_raw & ~fi_dmr_err_state_sa0) | fi_dmr_err_state_sa1;
             assign dmr_err_ks        = (dmr_err_ks_raw    & ~fi_dmr_err_ks_sa0)    | fi_dmr_err_ks_sa1;
             assign dmr_err_dout      = (dmr_err_dout_raw  & ~fi_dmr_err_dout_sa0)  | fi_dmr_err_dout_sa1;
             assign dmr_fault_comb    = dmr_err_state || dmr_err_ks || dmr_err_dout;
             assign dmr_fault_raw     = (dmr_fault_comb & ~fi_dmr_fault_sa0) | fi_dmr_fault_sa1;
 `else
-            assign dmr_err_state = !fi_latent_mask && (state_reg != state_b_chk);
-            assign dmr_err_ks    = !fi_latent_mask && (ks_reg    != ks_b_chk);
-            assign dmr_err_dout  = !fi_latent_mask && (dout_reg  != dout_b_chk);
+            assign dmr_err_state = !fi_latent_mask && (|state_ne);
+            assign dmr_err_ks    = !fi_latent_mask && (|ks_ne);
+            assign dmr_err_dout  = !fi_latent_mask && (|dout_ne);
             assign dmr_fault_raw = dmr_err_state || dmr_err_ks || dmr_err_dout;
 `endif
         end else begin : gen_no_dmr
