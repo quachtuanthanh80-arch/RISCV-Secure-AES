@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
-"""
-File: tools/run_vivado_ppa.py
-Runs synth/scripts/timing_gate.tcl for each (scope, CFG_MODE), one private work directory per run, in parallel.
-"""
+# run_vivado_ppa.py
+# Runs synth/scripts/timing_gate.tcl for each (scope, CFG_MODE), one private work directory per run, in parallel.
 
 import argparse
 import shutil
@@ -48,7 +46,7 @@ def run_tag(tag: str, work_root: Path, out_dir: Path) -> tuple[str, int]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="OOC post-route runs for SoC/IP x CFG_MODE")
     parser.add_argument("--tags", nargs="+", default=[f"{s}_cfg{c}" for s in TOPS for c in (0, 1, 2)])
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--out", type=Path, default=ROOT / "synth" / "fpga_reports" / "aes")
