@@ -133,6 +133,7 @@ def gate5_ok(c: Dict) -> bool:
     return (
         c["single_bit_sdc"] == 0
         and c["single_bit_hang"] == 0
+        and (c["cfg_mode"] != 2 or c["mbu_sdc"] + c["mbu_hang"] == 0)
         and c["spfm_pct"] >= 99.0
         and c["dc_mpf_l_pct"] >= 95.0
         and c["lfm_pct"] >= 90.0
@@ -199,7 +200,7 @@ def render_markdown(summary: Dict, weights_source: str) -> str:
         "## 3. Known Architectural Limitations & Unfavorable Results (R22)",
         "",
         "- **Intra-byte 2-bit MBU in `CFG_MODE=1` (`hardened_aes`):** Even byte-level parity mathematically misses even-weight flips within the same byte (`intra_byte` MBU), while catching 100% of `inter_byte` adjacent 2-bit MBUs.",
-        "- **Shared input registers in `CFG_MODE=2` (`dmr_aes`):** `key_regs`/`din_regs` sit upstream of both lockstep cores, so their faults are common-mode and invisible to the DMR comparator. They carry byte parity checked by `gen_in_parity_chk` (single-bit SEU/SA0/SA1 fully detected); even-weight intra-byte 2-bit MBUs in these registers remain undetected, as in `CFG_MODE=1`.",
+        "- **Shared input registers in `CFG_MODE=2` (`dmr_aes`):** `key_regs`/`din_regs` sit upstream of both lockstep cores, so their faults are common-mode and invisible to the DMR comparator. They carry even/odd interleaved parity (2 bits per byte) checked by `gen_in_parity_chk`, which detects every single-bit flip and every adjacent 2-bit flip. Two flips in the same parity group (for example bits `i` and `i+2`) remain undetected and are outside the injected MBU model.",
         "- **BIST stimulus scope (`CTRL.SELF_TEST`):** `ST_ST_PAR1`/`ST_ST_PAR2` inject single-bit mask `128'h1`/`256'h1` into checker comparators (sufficient to detect comparator SA0/SA1, not exhaustive per-byte XOR tree fault simulation).",
         "- **Weights & FIT scope:** Phase 4 uses Yosys 0.52 generic cell counts + FF counts; G04 will replace weights with Vivado 2026.1 Post-Route `xc7z020clg400-1` hierarchical utilization from G03. Absolute FIT/PMHF are omitted until Post-Route mapping is available.",
         "",

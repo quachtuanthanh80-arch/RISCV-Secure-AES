@@ -27,13 +27,15 @@ CORE_REGS: List[str] = [
 AXI_REGS: List[str] = [
     "key_regs",
     "key_parity_regs",
+    "key_parity_odd_regs",
     "din_regs",
     "din_parity_regs",
+    "din_parity_odd_regs",
     "dout_regs",
     "dout_parity_regs",
 ]
 
-EXPECTED_TOTALS: Dict[int, int] = {0: 1024, 1: 1152, 2: 1600}
+EXPECTED_TOTALS: Dict[int, int] = {0: 1024, 1: 1152, 2: 1648}
 CFG_NAMES: Dict[int, str] = {0: "baseline_aes", 1: "hardened_aes", 2: "dmr_aes"}
 
 RTL_FILES: List[str] = [

@@ -108,10 +108,19 @@ module aes256_axi #(
     // Secret Input/Output Registers + Latched Byte-Parity
     logic [31:0] key_regs        [0:7];
     logic [3:0]  key_parity_regs [0:7];
+    logic [3:0]  key_parity_odd_regs [0:7];
     logic [31:0] din_regs        [0:3];
     logic [3:0]  din_parity_regs [0:3];
+    logic [3:0]  din_parity_odd_regs [0:3];
     logic [31:0] dout_regs       [0:3];
     logic [3:0]  dout_parity_regs[0:3];
+
+    // Input parity per byte: CFG 1 keeps one full-byte bit (the datapath predictor consumes it);
+    // CFG 2 splits it into even/odd bit positions so any two adjacent flips land in different groups.
+    localparam logic [7:0] IN_PAR_MASK     = (CFG_MODE == 2) ? 8'h55 : ((CFG_MODE == 1) ? 8'hFF : 8'h00);
+    localparam logic [7:0] IN_PAR_ODD_MASK = (CFG_MODE == 2) ? 8'hAA : 8'h00;
+    wire [3:0] wr_in_p     = calc_word_p4(eff_wdata & {4{IN_PAR_MASK}});
+    wire [3:0] wr_in_p_odd = calc_word_p4(eff_wdata & {4{IN_PAR_ODD_MASK}});
 
     // Control & Key-Reload Tracking Registers
     logic        start_pulse_q;
@@ -130,16 +139,21 @@ module aes256_axi #(
     // Core Connections
     logic [255:0] key_bus;
     logic [31:0]  key_p_bus;
+    logic [31:0]  key_p_odd_bus;
     logic [127:0] din_bus;
     logic [15:0]  din_p_bus;
+    logic [15:0]  din_p_odd_bus;
 
     assign key_bus = {key_regs[0], key_regs[1], key_regs[2], key_regs[3],
                       key_regs[4], key_regs[5], key_regs[6], key_regs[7]};
     assign key_p_bus = {key_parity_regs[0], key_parity_regs[1], key_parity_regs[2], key_parity_regs[3],
                         key_parity_regs[4], key_parity_regs[5], key_parity_regs[6], key_parity_regs[7]};
+    assign key_p_odd_bus = {key_parity_odd_regs[0], key_parity_odd_regs[1], key_parity_odd_regs[2], key_parity_odd_regs[3],
+                            key_parity_odd_regs[4], key_parity_odd_regs[5], key_parity_odd_regs[6], key_parity_odd_regs[7]};
 
     assign din_bus = {din_regs[0], din_regs[1], din_regs[2], din_regs[3]};
     assign din_p_bus = {din_parity_regs[0], din_parity_regs[1], din_parity_regs[2], din_parity_regs[3]};
+    assign din_p_odd_bus = {din_parity_odd_regs[0], din_parity_odd_regs[1], din_parity_odd_regs[2], din_parity_odd_regs[3]};
 
     logic [127:0] core_dout;
     logic [15:0]  core_dout_p;
@@ -204,8 +218,10 @@ module aes256_axi #(
         .key_reloaded_i      (key_reloaded_q),
         .key_in              (key_bus),
         .key_p_in            (key_p_bus),
+        .key_p_odd_in        (key_p_odd_bus),
         .din_in              (din_bus),
         .din_p_in            (din_p_bus),
+        .din_p_odd_in        (din_p_odd_bus),
 `ifdef ENABLE_FI_DEMO
         .fi_ctrl_i           (fi_ctrl_q),
 `endif
@@ -306,10 +322,12 @@ module aes256_axi #(
             for (int i = 0; i < 8; i++) begin
                 key_regs[i]        <= 32'h0;
                 key_parity_regs[i] <= 4'h0;
+                key_parity_odd_regs[i] <= 4'h0;
             end
             for (int i = 0; i < 4; i++) begin
                 din_regs[i]         <= 32'h0;
                 din_parity_regs[i]  <= 4'h0;
+                din_parity_odd_regs[i] <= 4'h0;
                 dout_regs[i]        <= 32'h0;
                 dout_parity_regs[i] <= 4'h0;
             end
@@ -377,10 +395,12 @@ module aes256_axi #(
                 for (int i = 0; i < 8; i++) begin
                     key_regs[i]        <= 32'h0;
                     key_parity_regs[i] <= 4'h0;
+                    key_parity_odd_regs[i] <= 4'h0;
                 end
                 for (int i = 0; i < 4; i++) begin
                     din_regs[i]         <= 32'h0;
                     din_parity_regs[i]  <= 4'h0;
+                    din_parity_odd_regs[i] <= 4'h0;
                     dout_regs[i]        <= 32'h0;
                     dout_parity_regs[i] <= 4'h0;
                 end
@@ -393,19 +413,23 @@ module aes256_axi #(
                     kidx = wr_off[4:2];
                     if (eff_wstrb[0]) begin
                         key_regs[kidx][7:0]      <= eff_wdata[7:0];
-                        key_parity_regs[kidx][0] <= (CFG_MODE != 0) ? ^(eff_wdata[7:0])   : 1'b0;
+                        key_parity_regs[kidx][0] <= wr_in_p[0];
+                        key_parity_odd_regs[kidx][0] <= wr_in_p_odd[0];
                     end
                     if (eff_wstrb[1]) begin
                         key_regs[kidx][15:8]     <= eff_wdata[15:8];
-                        key_parity_regs[kidx][1] <= (CFG_MODE != 0) ? ^(eff_wdata[15:8])  : 1'b0;
+                        key_parity_regs[kidx][1] <= wr_in_p[1];
+                        key_parity_odd_regs[kidx][1] <= wr_in_p_odd[1];
                     end
                     if (eff_wstrb[2]) begin
                         key_regs[kidx][23:16]    <= eff_wdata[23:16];
-                        key_parity_regs[kidx][2] <= (CFG_MODE != 0) ? ^(eff_wdata[23:16]) : 1'b0;
+                        key_parity_regs[kidx][2] <= wr_in_p[2];
+                        key_parity_odd_regs[kidx][2] <= wr_in_p_odd[2];
                     end
                     if (eff_wstrb[3]) begin
                         key_regs[kidx][31:24]    <= eff_wdata[31:24];
-                        key_parity_regs[kidx][3] <= (CFG_MODE != 0) ? ^(eff_wdata[31:24]) : 1'b0;
+                        key_parity_regs[kidx][3] <= wr_in_p[3];
+                        key_parity_odd_regs[kidx][3] <= wr_in_p_odd[3];
                     end
                     if (|eff_wstrb) begin
                         key_written_mask_q[kidx] <= 1'b1;
@@ -418,19 +442,23 @@ module aes256_axi #(
                     didx = wr_off[3:2];
                     if (eff_wstrb[0]) begin
                         din_regs[didx][7:0]      <= eff_wdata[7:0];
-                        din_parity_regs[didx][0] <= (CFG_MODE != 0) ? ^(eff_wdata[7:0])   : 1'b0;
+                        din_parity_regs[didx][0] <= wr_in_p[0];
+                        din_parity_odd_regs[didx][0] <= wr_in_p_odd[0];
                     end
                     if (eff_wstrb[1]) begin
                         din_regs[didx][15:8]     <= eff_wdata[15:8];
-                        din_parity_regs[didx][1] <= (CFG_MODE != 0) ? ^(eff_wdata[15:8])  : 1'b0;
+                        din_parity_regs[didx][1] <= wr_in_p[1];
+                        din_parity_odd_regs[didx][1] <= wr_in_p_odd[1];
                     end
                     if (eff_wstrb[2]) begin
                         din_regs[didx][23:16]    <= eff_wdata[23:16];
-                        din_parity_regs[didx][2] <= (CFG_MODE != 0) ? ^(eff_wdata[23:16]) : 1'b0;
+                        din_parity_regs[didx][2] <= wr_in_p[2];
+                        din_parity_odd_regs[didx][2] <= wr_in_p_odd[2];
                     end
                     if (eff_wstrb[3]) begin
                         din_regs[didx][31:24]    <= eff_wdata[31:24];
-                        din_parity_regs[didx][3] <= (CFG_MODE != 0) ? ^(eff_wdata[31:24]) : 1'b0;
+                        din_parity_regs[didx][3] <= wr_in_p[3];
+                        din_parity_odd_regs[didx][3] <= wr_in_p_odd[3];
                     end
                 end
 
@@ -571,6 +599,8 @@ module aes256_axi #(
                     assert(key_regs[4] == 32'h0 && key_regs[5] == 32'h0 && key_regs[6] == 32'h0 && key_regs[7] == 32'h0);
                     assert(key_parity_regs[0] == 4'h0 && key_parity_regs[1] == 4'h0 && key_parity_regs[2] == 4'h0 && key_parity_regs[3] == 4'h0);
                     assert(key_parity_regs[4] == 4'h0 && key_parity_regs[5] == 4'h0 && key_parity_regs[6] == 4'h0 && key_parity_regs[7] == 4'h0);
+                    for (int i = 0; i < 8; i++) assert(key_parity_odd_regs[i] == 4'h0);
+                    for (int i = 0; i < 4; i++) assert(din_parity_odd_regs[i] == 4'h0);
                     assert(din_regs[0] == 32'h0 && din_regs[1] == 32'h0 && din_regs[2] == 32'h0 && din_regs[3] == 32'h0);
                     assert(din_parity_regs[0] == 4'h0 && din_parity_regs[1] == 4'h0 && din_parity_regs[2] == 4'h0 && din_parity_regs[3] == 4'h0);
                     assert(dout_regs[0] == 32'h0 && dout_regs[1] == 32'h0 && dout_regs[2] == 32'h0 && dout_regs[3] == 32'h0);

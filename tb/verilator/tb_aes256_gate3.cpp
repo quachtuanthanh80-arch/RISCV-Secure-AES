@@ -265,10 +265,12 @@ public:
         for (int i = 0; i < 8; ++i) {
             if (rp->aes256_axi__DOT__key_regs[i] != 0) all_zero = false;
             if (rp->aes256_axi__DOT__key_parity_regs[i] != 0) all_zero = false;
+            if (rp->aes256_axi__DOT__key_parity_odd_regs[i] != 0) all_zero = false;
         }
         for (int i = 0; i < 4; ++i) {
             if (rp->aes256_axi__DOT__din_regs[i] != 0) all_zero = false;
             if (rp->aes256_axi__DOT__din_parity_regs[i] != 0) all_zero = false;
+            if (rp->aes256_axi__DOT__din_parity_odd_regs[i] != 0) all_zero = false;
             if (rp->aes256_axi__DOT__dout_regs[i] != 0) all_zero = false;
             if (rp->aes256_axi__DOT__dout_parity_regs[i] != 0) all_zero = false;
         }

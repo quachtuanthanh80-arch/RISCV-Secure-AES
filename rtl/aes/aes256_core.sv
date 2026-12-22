@@ -21,8 +21,10 @@ module aes256_core #(
 
     input  logic [255:0] key_in,
     input  logic [31:0]  key_p_in,
+    input  logic [31:0]  key_p_odd_in,
     input  logic [127:0] din_in,
     input  logic [15:0]  din_p_in,
+    input  logic [15:0]  din_p_odd_in,
 
 `ifdef ENABLE_FI_DEMO
     input  logic [3:0]   fi_ctrl_i,
@@ -406,12 +408,19 @@ module aes256_core #(
     // Parity Checker & Dual-Rail Control Comparators
     // -------------------------------------------------------------------------
     logic par_err_state, par_err_ks, par_err_din, par_err_key, par_err_in, par_err_dout;
+    logic par_err_din_even, par_err_din_odd, par_err_key_even, par_err_key_odd;
     logic parity_fault_raw;
     logic fsm_state_err_raw, rcnt_err_raw, fsm_fault_raw;
     logic fsm_inj_match, rcnt_inj_match;
 
     generate
         if (CFG_MODE == 1) begin : gen_parity_chk
+            assign par_err_din_even = 1'b0;
+            assign par_err_din_odd = 1'b0;
+            assign par_err_key_even = 1'b0;
+            assign par_err_key_odd = 1'b0;
+            wire _unused_podd = &{1'b0, key_p_odd_in, din_p_odd_in,
+                                  par_err_din_even, par_err_din_odd, par_err_key_even, par_err_key_odd};
             // B1: Check state_sbox_in directly so pre-S-Box wire faults (incl. FI_CTRL[2]) are caught
             logic [127:0] state_chk;
             logic [255:0] ks_chk;
@@ -458,25 +467,39 @@ module aes256_core #(
 `endif
         end else if (CFG_MODE == 2) begin : gen_in_parity_chk
             // key/din registers sit upstream of both lockstep cores, so a fault there is
-            // common-mode and invisible to the DMR comparator; byte parity covers them.
+            // common-mode and invisible to the DMR comparator. Even/odd interleaved parity
+            // covers them: two adjacent flips always fall into different parity groups.
+            // Self-test flips bits 1:0 so that each of the four checkers must fire.
             logic [127:0] din_chk;
             logic [255:0] key_chk;
-            assign din_chk = din_in ^ (st_inj_par1 ? 128'h1 : 128'h0);
-            assign key_chk = key_in ^ (st_inj_par1 ? 256'h1 : 256'h0);
+            logic par_err_din_even_raw, par_err_din_odd_raw, par_err_key_even_raw, par_err_key_odd_raw;
+            assign din_chk = din_in ^ (st_inj_par1 ? 128'h3 : 128'h0);
+            assign key_chk = key_in ^ (st_inj_par1 ? 256'h3 : 256'h0);
+            assign par_err_din_even_raw = !fi_latent_mask && (calc_p16(din_chk & {16{8'h55}}) != din_p_in);
+            assign par_err_din_odd_raw  = !fi_latent_mask && (calc_p16(din_chk & {16{8'hAA}}) != din_p_odd_in);
+            assign par_err_key_even_raw = !fi_latent_mask && (calc_p32(key_chk & {32{8'h55}}) != key_p_in);
+            assign par_err_key_odd_raw  = !fi_latent_mask && (calc_p32(key_chk & {32{8'hAA}}) != key_p_odd_in);
 
 `ifdef VERILATOR_FI
-            logic fi_par_err_din_sa0  = 1'b0, fi_par_err_din_sa1  = 1'b0;
-            logic fi_par_err_key_sa0  = 1'b0, fi_par_err_key_sa1  = 1'b0;
-            logic par_err_din_raw, par_err_key_raw;
-            assign par_err_din_raw = !fi_latent_mask && (calc_p16(din_chk) != din_p_in);
-            assign par_err_key_raw = !fi_latent_mask && (calc_p32(key_chk) != key_p_in);
-            assign par_err_din     = (par_err_din_raw & ~fi_par_err_din_sa0) | fi_par_err_din_sa1;
-            assign par_err_key     = (par_err_key_raw & ~fi_par_err_key_sa0) | fi_par_err_key_sa1;
+            logic fi_par_err_din_even_sa0 = 1'b0, fi_par_err_din_even_sa1 = 1'b0;
+            logic fi_par_err_din_odd_sa0 = 1'b0, fi_par_err_din_odd_sa1 = 1'b0;
+            logic fi_par_err_key_even_sa0 = 1'b0, fi_par_err_key_even_sa1 = 1'b0;
+            logic fi_par_err_key_odd_sa0 = 1'b0, fi_par_err_key_odd_sa1 = 1'b0;
+            logic fi_par_err_in_sa0 = 1'b0, fi_par_err_in_sa1 = 1'b0;
+            assign par_err_din_even = (par_err_din_even_raw & ~fi_par_err_din_even_sa0) | fi_par_err_din_even_sa1;
+            assign par_err_din_odd = (par_err_din_odd_raw & ~fi_par_err_din_odd_sa0) | fi_par_err_din_odd_sa1;
+            assign par_err_key_even = (par_err_key_even_raw & ~fi_par_err_key_even_sa0) | fi_par_err_key_even_sa1;
+            assign par_err_key_odd = (par_err_key_odd_raw & ~fi_par_err_key_odd_sa0) | fi_par_err_key_odd_sa1;
+            assign par_err_in = ((par_err_din || par_err_key) & ~fi_par_err_in_sa0) | fi_par_err_in_sa1;
 `else
-            assign par_err_din = !fi_latent_mask && (calc_p16(din_chk) != din_p_in);
-            assign par_err_key = !fi_latent_mask && (calc_p32(key_chk) != key_p_in);
+            assign par_err_din_even = par_err_din_even_raw;
+            assign par_err_din_odd = par_err_din_odd_raw;
+            assign par_err_key_even = par_err_key_even_raw;
+            assign par_err_key_odd = par_err_key_odd_raw;
+            assign par_err_in = par_err_din || par_err_key;
 `endif
-            assign par_err_in       = par_err_din || par_err_key;
+            assign par_err_din = par_err_din_even || par_err_din_odd;
+            assign par_err_key = par_err_key_even || par_err_key_odd;
             assign par_err_state    = 1'b0;
             assign par_err_ks       = 1'b0;
             assign par_err_dout     = 1'b0;
@@ -484,6 +507,12 @@ module aes256_core #(
             wire _unused_pin2 = &{1'b0, state_p_reg, ks_p_reg, dout_p_reg,
                                   sr_p_out, mc_p_out, round_next_p, final_next_p, ks_p_next};
         end else begin : gen_no_parity_chk
+            assign par_err_din_even = 1'b0;
+            assign par_err_din_odd = 1'b0;
+            assign par_err_key_even = 1'b0;
+            assign par_err_key_odd = 1'b0;
+            wire _unused_podd = &{1'b0, key_p_odd_in, din_p_odd_in,
+                                  par_err_din_even, par_err_din_odd, par_err_key_even, par_err_key_odd};
             assign par_err_state    = 1'b0;
             assign par_err_ks       = 1'b0;
             assign par_err_din      = 1'b0;
@@ -801,7 +830,8 @@ module aes256_core #(
                                             parity_fault_raw && !fsm_inj_match && !rcnt_inj_match;
                         end else if (CFG_MODE == 2) begin
                             st_par1_ok_q <= dmr_err_state && dmr_err_ks && dmr_err_dout &&
-                                            par_err_din && par_err_key && parity_fault_raw &&
+                                            par_err_din_even && par_err_din_odd &&
+                                            par_err_key_even && par_err_key_odd && parity_fault_raw &&
                                             dmr_fault_raw && !fsm_inj_match && !rcnt_inj_match;
                         end
                     end
@@ -863,7 +893,12 @@ module aes256_core #(
     reg [4:0] f_enc_cnt = 5'd0;
     reg f_fault_free_run = 1'b0;
 
-    wire f_in_par_ok = (CFG_MODE == 0) || ((key_p_in == calc_p32(key_in)) && (din_p_in == calc_p16(din_in)));
+    wire f_in_par_ok = (CFG_MODE == 0) ||
+        ((CFG_MODE == 1) && (key_p_in == calc_p32(key_in)) && (din_p_in == calc_p16(din_in))) ||
+        ((CFG_MODE == 2) && (key_p_in     == calc_p32(key_in & {32{8'h55}})) &&
+                            (key_p_odd_in == calc_p32(key_in & {32{8'hAA}})) &&
+                            (din_p_in     == calc_p16(din_in & {16{8'h55}})) &&
+                            (din_p_odd_in == calc_p16(din_in & {16{8'hAA}})));
     wire f_start_fire = (fsm_state_q == ST_IDLE) && start_i && !fault_alert_q && !sw_zeroize_i;
 
     always @(*) begin

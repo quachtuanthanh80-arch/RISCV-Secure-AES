@@ -213,6 +213,16 @@ public:
         rp->aes256_axi__DOT__u_aes_core__DOT__gen_dmr_core__DOT__fi_dmr_err_dout_sa1 = 0;
         rp->aes256_axi__DOT__u_aes_core__DOT__gen_dmr_core__DOT__fi_dmr_fault_sa0 = 0;
         rp->aes256_axi__DOT__u_aes_core__DOT__gen_dmr_core__DOT__fi_dmr_fault_sa1 = 0;
+        rp->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_din_even_sa0 = 0;
+        rp->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_din_even_sa1 = 0;
+        rp->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_din_odd_sa0 = 0;
+        rp->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_din_odd_sa1 = 0;
+        rp->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_key_even_sa0 = 0;
+        rp->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_key_even_sa1 = 0;
+        rp->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_key_odd_sa0 = 0;
+        rp->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_key_odd_sa1 = 0;
+        rp->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_in_sa0 = 0;
+        rp->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_in_sa1 = 0;
 #endif
 #if TEST_CFG_MODE != 0
         rp->aes256_axi__DOT__u_aes_core__DOT__gen_dr_chk__DOT__fi_fsm_xor_sa0 = 0;
@@ -296,10 +306,12 @@ public:
         for (int i = 0; i < 8; ++i) {
             if (rp->aes256_axi__DOT__key_regs[i] != 0) return false;
             if (rp->aes256_axi__DOT__key_parity_regs[i] != 0) return false;
+            if (rp->aes256_axi__DOT__key_parity_odd_regs[i] != 0) return false;
         }
         for (int i = 0; i < 4; ++i) {
             if (rp->aes256_axi__DOT__din_regs[i] != 0) return false;
             if (rp->aes256_axi__DOT__din_parity_regs[i] != 0) return false;
+            if (rp->aes256_axi__DOT__din_parity_odd_regs[i] != 0) return false;
             if (rp->aes256_axi__DOT__dout_regs[i] != 0) return false;
             if (rp->aes256_axi__DOT__dout_parity_regs[i] != 0) return false;
         }
@@ -831,8 +843,11 @@ static std::vector<LatentResult> run_latent_selftest(FiHarness& tb, const Vec& v
     test_sa01("dmr_comparator", "dmr_err_ks",    [](auto* r, int sa){ if(sa) r->aes256_axi__DOT__u_aes_core__DOT__gen_dmr_core__DOT__fi_dmr_err_ks_sa1=1;    else r->aes256_axi__DOT__u_aes_core__DOT__gen_dmr_core__DOT__fi_dmr_err_ks_sa0=1; });
     test_sa01("dmr_comparator", "dmr_err_dout",  [](auto* r, int sa){ if(sa) r->aes256_axi__DOT__u_aes_core__DOT__gen_dmr_core__DOT__fi_dmr_err_dout_sa1=1;  else r->aes256_axi__DOT__u_aes_core__DOT__gen_dmr_core__DOT__fi_dmr_err_dout_sa0=1; });
     test_sa01("dmr_comparator", "dmr_fault_raw", [](auto* r, int sa){ if(sa) r->aes256_axi__DOT__u_aes_core__DOT__gen_dmr_core__DOT__fi_dmr_fault_sa1=1;     else r->aes256_axi__DOT__u_aes_core__DOT__gen_dmr_core__DOT__fi_dmr_fault_sa0=1; });
-    test_sa01("input_parity", "par_err_din", [](auto* r, int sa){ if(sa) r->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_din_sa1=1; else r->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_din_sa0=1; });
-    test_sa01("input_parity", "par_err_key", [](auto* r, int sa){ if(sa) r->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_key_sa1=1; else r->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_key_sa0=1; });
+    test_sa01("input_parity", "par_err_din_even", [](auto* r, int sa){ if(sa) r->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_din_even_sa1=1; else r->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_din_even_sa0=1; });
+    test_sa01("input_parity", "par_err_din_odd", [](auto* r, int sa){ if(sa) r->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_din_odd_sa1=1; else r->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_din_odd_sa0=1; });
+    test_sa01("input_parity", "par_err_key_even", [](auto* r, int sa){ if(sa) r->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_key_even_sa1=1; else r->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_key_even_sa0=1; });
+    test_sa01("input_parity", "par_err_key_odd", [](auto* r, int sa){ if(sa) r->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_key_odd_sa1=1; else r->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_key_odd_sa0=1; });
+    test_sa01("input_parity", "par_err_in", [](auto* r, int sa){ if(sa) r->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_in_sa1=1; else r->aes256_axi__DOT__u_aes_core__DOT__gen_in_parity_chk__DOT__fi_par_err_in_sa0=1; });
 #endif
     test_sa01("axi_dout_checker", "axi_dout_par_err", [](auto* r, int sa){ if(sa) r->aes256_axi__DOT__fi_axi_dout_par_sa1=1; else r->aes256_axi__DOT__fi_axi_dout_par_sa0=1; });
     test_sa01("dual_rail_fsm", "fsm_state_err_raw", [](auto* r, int sa){ if(sa) r->aes256_axi__DOT__u_aes_core__DOT__gen_dr_chk__DOT__fi_fsm_state_err_sa1=1; else r->aes256_axi__DOT__u_aes_core__DOT__gen_dr_chk__DOT__fi_fsm_state_err_sa0=1; });
@@ -930,6 +945,7 @@ int main(int argc, char** argv) {
     std::map<std::pair<std::string, std::string>, CiResult> ci_table;
     int single_bit_sdc = 0;
     int single_bit_hang = 0;
+    int mbu_sdc = 0;
     bool all_ci_met = true;
 
     std::cout << "\nSubmodule      | FaultModel |   n (no-op) | Rec | Zero | SDC | Mask | Hang |   SDC% | SDC 95% CI                | DC_SPF\n";
@@ -989,6 +1005,8 @@ int main(int argc, char** argv) {
             if (fm != FModel::MBU2) {
                 single_bit_sdc += cs.sdc;
                 single_bit_hang += cs.hang;
+            } else {
+                mbu_sdc += cs.sdc + cs.hang;
             }
         }
     }
@@ -1080,10 +1098,13 @@ int main(int argc, char** argv) {
         return base_ok ? 0 : 1;
     }
     // Gate 5 requires 0% SDC and 0 HANG for every single-bit fault (SEU, SA0/SA1) in hardened/DMR configs;
-    // 2-bit MBU SDC is reported as a known limitation and is not part of the pass criterion.
+    // Adjacent 2-bit MBU must also be SDC-free in CFG 2 (lockstep datapath + interleaved input parity);
+    // in CFG 1 it is a reported limitation of byte parity and not part of the pass criterion.
     std::cout << "SINGLE_BIT_SDC total=" << single_bit_sdc << " SINGLE_BIT_HANG total=" << single_bit_hang
+              << " MBU_SDC_HANG total=" << mbu_sdc
               << " CI_MET=" << (all_ci_met ? "PASS" : "FAIL") << "\n";
     bool pass = hybrid_ok && (dc_mpf_l >= 95.0) && (single_bit_sdc == 0) && (single_bit_hang == 0) &&
+                (TEST_CFG_MODE != 2 || mbu_sdc == 0) &&
                 ((trials_arg > 0) || all_ci_met);
     std::cout << "TB_RESULT: " << (pass ? "GATE5_PASS" : "GATE5_FAIL") << "\n";
     return pass ? 0 : 1;
