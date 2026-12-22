@@ -52,6 +52,8 @@ puts $vh_fp "`define IMEM_INIT_HEX \"$norm_hex\""
 close $vh_fp
 
 read_verilog -sv "imem_init_path.vh"
+# Each SystemVerilog file is its own compilation unit: without this the macro never reaches imem.sv and the IMEM is all NOP
+set_property is_global_include true [get_files imem_init_path.vh]
 
 # Read RTL sources dynamically from rtl/filelists/synth.f (excludes *_sva.sv)
 set src {}

@@ -3,6 +3,7 @@
 # Runs synth/scripts/timing_gate.tcl for each (scope, CFG_MODE), one private work directory per run, in parallel.
 
 import argparse
+import re
 import shutil
 import subprocess
 import sys
@@ -13,8 +14,17 @@ ROOT = Path(__file__).resolve().parent.parent
 VIVADO = Path(r"C:\AMDDesignTools\2026.1\Vivado\bin\vivado.bat")
 PART = "xc7z020clg400-1"
 PERIOD = "10.000"
+IMEM_BRAM_TILES = 4  # 4096 x 32 bit
 TOPS = {"soc": "top_module_axi", "ip": "aes256_axi"}
 SUFFIXES = ("gate.txt", "util.txt", "hier_util.txt", "summary.txt", "top3.txt", "power.txt", "xdc", "vivado.log")
+
+
+def memory_error(scope: str, util_text: str) -> str | None:
+    if scope != "soc":
+        return None
+    match = re.search(r"^\|\s*Block RAM Tile\s*\|\s*([\d.]+)", util_text, re.MULTILINE)
+    tiles = float(match.group(1)) if match else 0.0
+    return None if tiles >= IMEM_BRAM_TILES else f"BRAM tiles {tiles:g} < {IMEM_BRAM_TILES}: firmware image did not reach the IMEM"
 
 
 def run_tag(tag: str, work_root: Path, out_dir: Path) -> tuple[str, int]:
@@ -39,6 +49,11 @@ def run_tag(tag: str, work_root: Path, out_dir: Path) -> tuple[str, int]:
             shutil.copy2(src, out_dir / src.name)
     log = work / f"{tag}.vivado.log"
     passed = proc.returncode == 0 and "\nTIMING_GATE_PASS" in log.read_text(encoding="utf-8", errors="replace")
+    util = work / f"{tag}.util.txt"
+    problem = memory_error(scope, util.read_text(encoding="utf-8") if util.is_file() else "")
+    if problem:
+        passed = False
+        print(f"{tag}: {problem}", flush=True)
     gate = work / f"{tag}.gate.txt"
     print(f"{tag}: exit={proc.returncode} {'PASS' if passed else 'FAIL'} "
           f"{gate.read_text().strip() if gate.is_file() else 'no gate.txt'}", flush=True)
