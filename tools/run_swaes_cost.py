@@ -2,6 +2,7 @@
 # run_swaes_cost.py
 # Runs Vivado out-of-context synthesis for the protected secworks/aes variants and collects LUT, flip-flop and estimated slack.
 
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +13,12 @@ from run_vivado_ppa import VIVADO
 ROOT = Path(__file__).resolve().parent.parent
 WORK = ROOT / "sim_build" / "swaes_cost"
 OUT = ROOT / "reports" / "paper1" / "step5"
+FLOPS = {1: 3295, 2: 5466}  # flip-flops of each protection without interface parity, as counted by Yosys
 VARIANTS = [(prot, commit, ifp) for prot in (1, 2) for commit in (0, 1) for ifp in (0, 1)]
+
+
+def core_kept(text: str, prot: int) -> bool:
+    return int(re.search(r" ff=(\d+)", text).group(1)) >= FLOPS[prot]
 
 
 def run(variant: tuple) -> str:
@@ -24,7 +30,8 @@ def run(variant: tuple) -> str:
                            "-tclargs", *map(str, variant), result.as_posix()], cwd=folder, capture_output=True, text=True, errors="replace")
     if done.returncode or not result.exists():
         return f"COST_FAIL {variant} see {folder / 'vivado.log'}"
-    return result.read_text(encoding="utf-8").strip()
+    text = result.read_text(encoding="utf-8").strip()
+    return text if core_kept(text, variant[0]) else f"COST_FAIL {variant} a core was optimized away: {text}"
 
 
 def git(*args: str) -> str:
