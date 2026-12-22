@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TOPS = {"soc": "top_module_axi", "ip": "aes256_axi"}
+PART, PERIOD_NS, VIVADO = "xc7z020clg400-1", 10.0, "2026.1"
 CFG_NAMES = {0: "baseline_aes", 1: "hardened_aes", 2: "dmr_aes"}
 UTIL_ROWS = {"lut": "Slice LUTs", "ff": "Slice Registers", "bram": "Block RAM Tile", "dsp": "DSPs"}
 POWER_ROWS = {"power_total_w": "Total On-Chip Power (W)", "power_dynamic_w": "Dynamic (W)",
@@ -29,15 +30,33 @@ def table_value(path: Path, label: str) -> float:
     return float(match.group(1))
 
 
+def check_timing(gate: dict, path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    match = re.search(r"\| Design Timing Summary.*?\n\s*-{5}[-\s]*\n\s*(-?\d[^\n]*)", text, re.DOTALL)
+    if not match:
+        raise ReportError(f"{path}: no Design Timing Summary")
+    cells = match.group(1).split()
+    wns, whs, tpws = float(cells[0]), float(cells[4]), float(cells[9])
+    if abs(wns - float(gate["WNS_ns"])) > 0.0015 or abs(whs - float(gate["WHS_ns"])) > 0.0015:
+        raise ReportError(f"{path}: WNS/WHS {wns}/{whs} differ from gate.txt")
+    if wns < 0 or whs < 0 or tpws < 0:
+        raise ReportError(f"{path}: timing not met, WNS={wns} WHS={whs} TPWS={tpws}")
+
+
 def read_run(reports: Path, scope: str, cfg: int) -> dict:
     tag = f"{scope}_cfg{cfg}"
-    files = {kind: reports / f"{tag}.{kind}.txt" for kind in ("gate", "util", "power")}
+    files = {kind: reports / f"{tag}.{kind}.txt" for kind in ("gate", "util", "power", "summary")}
     for path in files.values():
         if not path.is_file():
             raise ReportError(f"{path}: missing")
     gate = dict(re.findall(r"(\w+)=(\S+)", files["gate"].read_text(encoding="utf-8")))
     if gate["top"] != TOPS[scope] or gate["cfg_mode"] != str(cfg) or gate["flow"] != "OOC_post_route":
         raise ReportError(f"{files['gate']}: top/cfg_mode/flow do not match tag {tag}")
+    if not re.fullmatch(r"[0-9a-f]{40}", gate["commit"]) or gate["part"] != PART or float(gate["period_ns"]) != PERIOD_NS:
+        raise ReportError(f"{files['gate']}: commit/part/period_ns not accepted")
+    if f"Vivado v.{VIVADO} " not in files["util"].read_text(encoding="utf-8"):
+        raise ReportError(f"{files['util']}: not produced by Vivado {VIVADO}")
+    check_timing(gate, files["summary"])
     for kind in ("util", "power"):
         text = files[kind].read_text(encoding="utf-8")
         if not re.search(r"^\| Design State\s*:\s*(?:[Rr]outed|Physopt postRoute)\s*\|?\s*$", text, re.MULTILINE):
@@ -60,10 +79,11 @@ def add_overhead(rows: list[dict]) -> None:
 
 
 def render(rows: list[dict], reports: str) -> str:
-    lines = ["# PPA — OOC post-route, Vivado 2026.1", "",
+    lines = [f"# PPA — OOC post-route, Vivado {VIVADO}", "",
              f"- Commit: `{rows[0]['commit']}` · Part: `{rows[0]['part']}` · Chu kỳ: `{rows[0]['period_ns']:.3f} ns`",
              "- Luồng: out-of-context tới post-route, không phải bản triển khai trên board.",
              "- Công suất: ước lượng **vectorless** của `report_power`, không nạp SAIF.",
+             "- Clock chưa khai vị trí nguồn (`HD.CLK_SRC`) nên skew là giá trị mô hình. WNS mức IP không gồm đường từ/tới cổng AXI.",
              f"- Overhead tính so với CFG 0 trong cùng phạm vi. Nguồn: `{reports}/`.", "",
              "| Phạm vi | CFG | LUT | FF | BRAM | DSP | WNS (ns) | WHS (ns) | Fmax (MHz) | P tổng (W) | P động (W) "
              "| LUT % | FF % | P động % | Tệp nguồn |",

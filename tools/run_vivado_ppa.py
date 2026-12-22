@@ -3,6 +3,7 @@
 # Runs synth/scripts/timing_gate.tcl for each (scope, CFG_MODE), one private work directory per run, in parallel.
 
 import argparse
+import hashlib
 import re
 import shutil
 import subprocess
@@ -15,8 +16,15 @@ VIVADO = Path(r"C:\AMDDesignTools\2026.1\Vivado\bin\vivado.bat")
 PART = "xc7z020clg400-1"
 PERIOD = "10.000"
 IMEM_BRAM_TILES = 4  # 4096 x 32 bit
+IMEM_HEX = ROOT / "sim_build" / "phase3" / "bench_imem.hex"
 TOPS = {"soc": "top_module_axi", "ip": "aes256_axi"}
-SUFFIXES = ("gate.txt", "util.txt", "hier_util.txt", "summary.txt", "top3.txt", "power.txt", "xdc", "vivado.log")
+SUFFIXES = ("gate.txt", "util.txt", "hier_util.txt", "summary.txt", "route.txt", "top3.txt", "power.txt", "xdc", "vivado.log")
+
+
+def input_error(dirty: list[str], image: Path) -> str | None:
+    if dirty:
+        return f"uncommitted changes: {' '.join(line[3:] for line in dirty)}"
+    return None if image.is_file() else f"{image}: missing, run sw/build_bench.py"
 
 
 def memory_error(scope: str, util_text: str) -> str | None:
@@ -38,10 +46,9 @@ def run_tag(tag: str, work_root: Path, out_dir: Path) -> tuple[str, int]:
     for suffix in SUFFIXES:
         (out_dir / f"{tag}.{suffix}").unlink(missing_ok=True)
 
-    imem_hex = ROOT / "sim_build" / "phase3" / "bench_imem.hex"
     cmd = [str(VIVADO), "-mode", "batch", "-nojournal", "-log", f"{tag}.vivado.log",
            "-source", str(ROOT / "synth" / "scripts" / "timing_gate.tcl"), "-tclargs",
-           TOPS[scope], PART, tag, ROOT.as_posix(), PERIOD, imem_hex.as_posix(), cfg]
+           TOPS[scope], PART, tag, ROOT.as_posix(), PERIOD, IMEM_HEX.as_posix(), cfg]
     proc = subprocess.run(cmd, cwd=work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for suffix in SUFFIXES:
         src = work / f"{tag}.{suffix}"
@@ -71,6 +78,11 @@ def main() -> int:
                            cwd=ROOT, capture_output=True, text=True).stdout.splitlines()
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     print(f"Commit: {head} dirty_files_in_rtl_synth={len(dirty)}", flush=True)
+    problem = input_error(dirty, IMEM_HEX)
+    if problem:
+        print(f"PPA_RUNS_REFUSED {problem}")
+        return 1
+    print(f"imem_sha256={hashlib.sha256(IMEM_HEX.read_bytes()).hexdigest()}", flush=True)
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         results = list(pool.map(lambda t: run_tag(t, ROOT / "sim_build" / "vivado", args.out.resolve()), args.tags))
     failed = [tag for tag, rc in results if rc]

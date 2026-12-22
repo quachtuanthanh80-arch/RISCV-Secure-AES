@@ -29,6 +29,11 @@ if {$cfg_mode ni {"0" "1" "2"}} {
 }
 
 set norm_hex [string map {\\ /} [file normalize $imem_hex]]
+if {![file isfile $norm_hex]} {
+    error "IMEM image not found: $norm_hex"
+}
+# Read before synthesis: HEAD may move while the run is in progress
+set commit [string trim [exec git -C $R rev-parse HEAD]]
 set filelist_path "$R/rtl/filelists/synth.f"
 if {![file exists $filelist_path]} {
     error "Synthesis filelist not found: $filelist_path"
@@ -106,6 +111,7 @@ puts ">>> Generating Reports for $tag..."
 report_utilization -file "${tag}.util.txt"
 report_utilization -hierarchical -file "${tag}.hier_util.txt"
 report_timing_summary -file "${tag}.summary.txt"
+report_route_status -file "${tag}.route.txt"
 report_timing -max_paths 3 -file "${tag}.top3.txt"
 # Vectorless estimate unless a SAIF from simulation was read before this point; label it as such in reports.
 report_power -file "${tag}.power.txt"
@@ -115,8 +121,6 @@ set wns [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -setup]]
 set whs [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -hold]]
 if {$wns eq ""} { set wns "NaN" }
 if {$whs eq ""} { set whs "NaN" }
-set commit "UNKNOWN"
-catch { set commit [string trim [exec git -C $R rev-parse HEAD]] }
 set fmax "NaN"
 if {[string is double -strict $wns]} { set fmax [format "%.2f" [expr {1000.0 / ($period - $wns)}]] }
 
