@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CFG_NAMES = {0: "baseline_aes", 1: "hardened_aes", 2: "dmr_aes"}
 COMB = ("sbox", "mixcolumns", "keysched")
-RESIDUAL = ("sdc", "sdc_alert_cleared", "zero_silent", "hang")
+RESIDUAL = ("sdc", "sdc_alert_cleared", "wrong_retry_only", "retry_during_read", "zero_silent", "hang")
 DETECTED = ("wrong_flagged", "correct_flagged")
 NUMERIC = ("bits", "trials", *RESIDUAL, *DETECTED)
 
@@ -84,8 +84,9 @@ def render(results: list[dict], sweep_commit: str) -> str:
         f"- Diện tích: Vivado 2026.1 OOC post-route, commit `{results[0]['commit']}`. Quét flip-flop: commit `{sweep_commit}`.",
         "- Đây là đánh giá theo chỉ tiêu ISO 26262-5 ASIL-D, không phải chứng nhận.",
         "- **Quét flip-flop:** lật từng bit của mọi thanh ghi được mô hình, ở mọi chu kỳ của một giao dịch nạp khóa → mã hóa → đọc.",
-        "  Hai kiểu ghi AXI: AW cùng lúc với W, và W đến trước AW. Phần mềm chỉ đọc `STATUS` sau khi START.",
-        "- **Lỗi dư** = DOUT sai mà không có cờ, DOUT đọc ra 0 mà không có cờ, hoặc treo. DC = phát hiện / (phát hiện + lỗi dư).",
+        "  Ba kiểu ghi AXI: AW cùng lúc với W, W trước AW, AW trước W (khe 2 chu kỳ). RETRY_EN=1, IRQ_EN=1, không chạy self-test.",
+        "  `STATUS` được đọc sau START và đọc lại sau `DOUT`; phần mềm không đọc lại phải dựa vào `irq`.",
+        "- **Lỗi dư** = DOUT sai mà không có FAULT_ALERT hay lỗi bus (kể cả khi chỉ có RETRY_OCCURRED, hoặc retry bắt đầu giữa lúc đọc `DOUT`), DOUT đọc ra 0 mà không có cờ, hoặc treo. DC = phát hiện / (phát hiện + lỗi dư).",
         "- **SPFM** = 1 − Σλ dư / Σλ, coi mỗi LUT và mỗi FF có cùng λ (giả định, chưa có nguồn).",
         "- **LUT:** Vivado làm phẳng lõi nên LUT của S-box/MixColumns/KeySched được chia theo tỉ lệ cell Yosys. LUT còn lại (điều khiển, bộ so,",
         "  parity, AXI) chưa được tiêm lỗi: cận dưới coi tất cả là lỗi dư, cận trên coi tất cả là an toàn.",
@@ -101,9 +102,9 @@ def render(results: list[dict], sweep_commit: str) -> str:
                          f"| {r['lut_split']['unmeasured']:.0f} | {caught} |")
     for r in results[1:]:
         lines += ["", f"## Thanh ghi còn lỗi dư — CFG {r['cfg']} `{CFG_NAMES[r['cfg']]}`", "",
-                  "| Kiểu ghi | Thanh ghi | Bit | Gate 5 có tiêm | SDC | DOUT = 0 không cờ | Treo | Số lần tiêm |", "|:--|:--|--:|:--|--:|--:|--:|--:|"]
+                  "| Kiểu ghi | Thanh ghi | Bit | Gate 5 có tiêm | SDC không cờ | SDC chỉ có RETRY | Retry giữa lúc đọc | DOUT = 0 không cờ | Treo | Số lần tiêm |", "|:--|:--|--:|:--|--:|--:|--:|--:|--:|--:|"]
         lines += [f"| {row['mode']} | `{row['register']}` | {row['bits']} | {'có' if row['gate5_target'] == '1' else 'không'} "
-                  f"| {row['sdc'] + row['sdc_alert_cleared']} | {row['zero_silent']} | {row['hang']} | {row['trials']} |"
+                  f"| {row['sdc'] + row['sdc_alert_cleared']} | {row['wrong_retry_only']} | {row['retry_during_read']} | {row['zero_silent']} | {row['hang']} | {row['trials']} |"
                   for row in r["rows"] if any(row[key] for key in RESIDUAL)]
     return "\n".join(lines) + "\n"
 

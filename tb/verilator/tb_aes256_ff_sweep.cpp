@@ -17,16 +17,16 @@ static const uint32_t C[4]={0x8ea2b7ca,0x516745bf,0xeafc4990,0x4b496089};
 struct TB{Vaes256_axi*d;long cyc=0,inj=-1;uint8_t*ip=nullptr;uint8_t im=0;bool everalert=false;uint8_t*al=nullptr;bool to=false,buserr=false,irq=false;int mode;
  void tick(){d->aclk=0;d->eval();d->aclk=1;d->eval();if(cyc==inj){*ip^=im;d->eval();}cyc++;if(d->irq)irq=true;if(al&&*al)everalert=true;}
  void wr(uint32_t a,uint32_t v){if(to)return;bool aw=false,w=false;int g=0;d->s_axi_awaddr=a;d->s_axi_wdata=v;d->s_axi_wstrb=15;d->s_axi_bready=1;
-  d->s_axi_wvalid=1;d->s_axi_awvalid=(mode==0);int n=0;d->eval();
-  while(!(aw&&w)){bool af=d->s_axi_awvalid&&d->s_axi_awready,wf=d->s_axi_wvalid&&d->s_axi_wready;tick();if(af){aw=true;d->s_axi_awvalid=0;}if(wf){w=true;d->s_axi_wvalid=0;}
-   if(mode==1&&!aw&&++n>=2)d->s_axi_awvalid=1; d->eval(); if(++g>60){to=true;return;}}
+  d->s_axi_wvalid=(mode!=2);d->s_axi_awvalid=(mode!=1);int n=0;d->eval();
+  while(!(aw&&w)){bool af=d->s_axi_awvalid&&d->s_axi_awready,wf=d->s_axi_wvalid&&d->s_axi_wready;tick();if(af){aw=true;d->s_axi_awvalid=0;if(mode==2)d->s_axi_awaddr=0;}if(wf){w=true;d->s_axi_wvalid=0;}
+   if(mode==1&&!aw&&++n>=2)d->s_axi_awvalid=1; if(mode==2&&!w&&++n>=2)d->s_axi_wvalid=1; d->eval(); if(++g>60){to=true;return;}}
   if(mode==1){d->s_axi_wdata=0;d->eval();}
   g=0;while(!d->s_axi_bvalid){tick();if(++g>60){to=true;return;}}if(d->s_axi_bresp)buserr=true;tick();d->s_axi_bready=0;}
  uint32_t rd(uint32_t a){if(to)return 0;int g=0;d->s_axi_araddr=a;d->s_axi_arvalid=1;d->s_axi_rready=1;d->eval();while(!d->s_axi_arready){tick();if(++g>60){to=true;return 0;}}tick();d->s_axi_arvalid=0;d->eval();
   g=0;while(!d->s_axi_rvalid){tick();if(++g>60){to=true;return 0;}}uint32_t v=d->s_axi_rdata;if(d->s_axi_rresp)buserr=true;tick();d->s_axi_rready=0;return v;}
 };
 int main(int c,char**v){if(c<3){printf("usage: %s <cfg> <out.csv>\n",v[0]);return 2;}int cfg=atoi(v[1]);
- FILE*csv=fopen(v[2],"w");if(!csv)return 2;fprintf(csv,"cfg,mode,register,bits,gate5_target,trials,correct_silent,correct_flagged,wrong_flagged,hang,sdc,zero_silent,sdc_alert_cleared\n");VerilatedContext ctx;Vaes256_axi*d=new Vaes256_axi(&ctx);auto*r=d->rootp;std::vector<Reg>R;
+ FILE*csv=fopen(v[2],"w");if(!csv)return 2;fprintf(csv,"cfg,mode,register,bits,gate5_target,trials,correct_silent,correct_flagged,wrong_flagged,hang,sdc,zero_silent,sdc_alert_cleared,wrong_retry_only,retry_during_read\n");VerilatedContext ctx;Vaes256_axi*d=new Vaes256_axi(&ctx);auto*r=d->rootp;std::vector<Reg>R;
 #define A(x) (uint8_t*)&r->aes256_axi__DOT__##x
 #define U(x) (uint8_t*)&r->aes256_axi__DOT__u_aes_core__DOT__##x
  for(auto&e:std::vector<Reg>{
@@ -53,13 +53,13 @@ int main(int c,char**v){if(c<3){printf("usage: %s <cfg> <out.csv>\n",v[0]);retur
   for(int i=0;i<8;i++)t.wr(B+4*i,K[i]);for(int i=0;i<4;i++)t.wr(B+0x20+4*i,P[i]);t.wr(B+0x40,0x19);
   uint32_t st=0;int g=0;for(;!t.to;){st=t.rd(B+0x44);if(st&(2|8))break;if(++g>40){t.to=true;}}
   bool ok=true;uint32_t nz=0;for(int i=0;i<4;i++){uint32_t q=t.rd(B+0x30+4*i);nz|=q;if(q!=C[i])ok=false;}uint32_t s2=t.to?0:t.rd(B+0x44);len=t.cyc-s;
-  bool alert=((st|s2)&8)||t.irq&&((st|s2)&8);bool seen=alert||((st|s2)&4)||t.buserr;
-  if(t.to)return 3;if(ok)return seen?1:0;return seen?2:(nz==0?5:(t.everalert?6:4));};
- const char*N[]={"correct_silent","correct_flagged","wrong_flagged","hang","SDC","zero_silent","sdc_alert_cleared"};long tot[2][2][7]={},ffs[2]={};
+  bool alert=((st|s2)&8)||t.irq&&((st|s2)&8);bool flagged=alert||t.buserr,retry=((st|s2)&4)!=0;
+  if(t.to)return 3;if(ok)return flagged||retry?1:0;if(flagged)return 2;if(retry)return (st&4)?7:8;return (nz==0?5:(t.everalert?6:4));};
+ const char*N[]={"correct_silent","correct_flagged","wrong_flagged","hang","SDC","zero_silent","sdc_alert_cleared","wrong_retry_only","retry_during_read"};const char*M[]={"AW_with_W","W_before_AW","AW_before_W"};long tot[3][2][9]={},ffs[2]={};
  for(auto&x:R)ffs[x.inFI]+=x.bits;printf("cfg=%d modelled_ff=%ld in_gate5=%ld not_in_gate5=%ld\n",cfg,ffs[0]+ffs[1],ffs[1],ffs[0]);
- for(int mode=0;mode<2;mode++){long L,l;int g=run(mode,-1,(uint8_t*)&L,0,L);printf("mode=%s fault_free=%s cycles=%ld\n",mode?"W_before_AW":"AW_with_W",N[g],L);if(g)return 1;
-  for(auto&x:R){long n[7]={};int sdcbits=0;for(int b=0;b<x.bits;b++){int el=b/x.stride,bi=b%x.stride,by=x.stride<8?el:el*(x.stride/8)+bi/8;bool any=false;for(long cy=0;cy<L;cy++){int o=run(mode,cy,x.p+by,1<<(bi%8),l);n[o]++;tot[mode][x.inFI][o]++;if(o==4)any=true;}sdcbits+=any;}
-   if(n[3]+n[4]+n[5]+n[6])printf("  %-26s bits=%-4d SDC=%ld (bits=%d) ALERT_CLEARED_SDC=%ld ZERO=%ld HANG=%ld of %ld\n",x.n,x.bits,n[4],sdcbits,n[6],n[5],n[3],(long)x.bits*L);
-   fprintf(csv,"%d,%s,%s,%d,%d,%ld",cfg,mode?"W_before_AW":"AW_with_W",x.n,x.bits,(int)x.inFI,(long)x.bits*L);for(int o=0;o<7;o++)fprintf(csv,",%ld",n[o]);fprintf(csv,"\n");}
-  for(int f=0;f<2;f++){printf("  TOTAL %s:",f?"in_gate5":"not_in_gate5");for(int o=0;o<7;o++)printf(" %s=%ld",N[o],tot[mode][f][o]);printf("\n");}}
+ for(int mode=0;mode<3;mode++){long L,l;int g=run(mode,-1,(uint8_t*)&L,0,L);printf("mode=%s fault_free=%s cycles=%ld\n",M[mode],N[g],L);if(g)return 1;
+  for(auto&x:R){long n[9]={};int sdcbits=0;for(int b=0;b<x.bits;b++){int el=b/x.stride,bi=b%x.stride,by=x.stride<8?el:el*(x.stride/8)+bi/8;bool any=false;for(long cy=0;cy<L;cy++){int o=run(mode,cy,x.p+by,1<<(bi%8),l);n[o]++;tot[mode][x.inFI][o]++;if(o==4)any=true;}sdcbits+=any;}
+   if(n[3]+n[4]+n[5]+n[6]+n[7]+n[8])printf("  %-26s bits=%-4d SDC=%ld (bits=%d) ALERT_CLEARED_SDC=%ld RETRY_ONLY_SDC=%ld RETRY_DURING_READ=%ld ZERO=%ld HANG=%ld of %ld\n",x.n,x.bits,n[4],sdcbits,n[6],n[7],n[8],n[5],n[3],(long)x.bits*L);
+   fprintf(csv,"%d,%s,%s,%d,%d,%ld",cfg,M[mode],x.n,x.bits,(int)x.inFI,(long)x.bits*L);for(int o=0;o<9;o++)fprintf(csv,",%ld",n[o]);fprintf(csv,"\n");}
+  for(int f=0;f<2;f++){printf("  TOTAL %s:",f?"in_gate5":"not_in_gate5");for(int o=0;o<9;o++)printf(" %s=%ld",N[o],tot[mode][f][o]);printf("\n");}}
  fclose(csv);printf("FF_SWEEP_DONE cfg=%d\n",cfg);return 0;}
