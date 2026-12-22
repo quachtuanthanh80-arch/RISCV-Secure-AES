@@ -64,6 +64,7 @@ def main() -> int:
     gates_cmd = ["wsl", "-d", "Ubuntu", "--", "bash", "/mnt/d/NCKH/tools/gates/run_phase3_gates.sh"]
 
     stage_a_pre = [
+        ("00. Process guards (facts, handoff, header, protected, commitmsg)", py_cmd + [str(root_dir / "tools" / "guards" / "run_guards.py")]),
         ("0. Runner Gate Integrity Verification (check_gate)", py_cmd + [str(root_dir / "tools" / "check_gate.py")]),
         ("1a. PySlang RTL Linter & Elaboration Check", py_cmd + [str(root_dir / "tools" / "linting" / "run_full_linter.py")]),
         ("1. Gate 2B firmware build + size/ISA audit (RV32I -O2)", py_cmd + [str(root_dir / "sw" / "build_bench.py")]),
