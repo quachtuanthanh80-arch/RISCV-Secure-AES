@@ -6,6 +6,7 @@ module riscv_cpu (
     output wire [31:0] mem_addr,
     output wire        mem_write,
     output wire [31:0] mem_wdata,
+    output wire [3:0]  mem_wstrb,
     output wire        mem_valid,
     input  wire        mem_ready,
     input  wire [31:0] mem_rdata,
@@ -46,6 +47,7 @@ module riscv_cpu (
     logic RegWrite_EX, MemWrite_EX, MemRead_EX, Branch_EX, Jump_EX;
     logic [1:0] ResultSrc_EX, ALUSrcA_EX, ALUSrcB_EX;
     logic [3:0] ALUOp_EX;
+    logic [2:0] funct3_EX;
     
     logic [31:0] ALU_A, ALU_B, ALUResult_EX;
     logic [31:0] forward_valA, forward_valB;
@@ -53,6 +55,7 @@ module riscv_cpu (
     logic [3:0] rs1_parity_err_unused, rs2_parity_err_unused;
     
     logic RegWrite_MEM, MemWrite_MEM, MemRead_MEM;
+    logic [2:0] funct3_MEM;
     logic [1:0] ResultSrc_MEM;
     logic [31:0] ALUResult_MEM, WriteData_MEM, ReadData_MEM;
     logic [4:0]  rd_addr_MEM;
@@ -108,6 +111,17 @@ module riscv_cpu (
     wire regfile_ecc_fault;
     wire ecc_trap_fire = regfile_ecc_fault && !stall_ID;
 
+    // Misaligned load/store is detected in EX, so the faulting access never reaches MEM and the instruction in ID
+    // has not yet written a CSR. Only the two low address bits are added, off the full ALU carry chain.
+    wire [1:0] ls_addr_lsb   = forward_valA[1:0] + Imm_EX[1:0];
+    wire       ls_misaligned = funct3_EX[1] ? (ls_addr_lsb != 2'b00) : (funct3_EX[0] && ls_addr_lsb[0]);
+    wire       ls_trap_fire  = (MemRead_EX || MemWrite_EX) && ls_misaligned && !stall_EX;
+
+    // Instruction-address-misaligned is raised by the jump itself, which then does not link.
+    wire       jump_redirect   = branch_taken_ID || (Jump_ID && !branch_raw_hazard);
+    wire       jump_trap_fire  = jump_redirect && PCTarget_ID[1] && !stall_ID;
+    wire       sync_trap_fire  = ls_trap_fire || ecc_trap_fire || jump_trap_fire;
+
     wire [11:0] csr_addr = Instr_ID[31:20];
     logic [31:0] csr_rdata;
 
@@ -132,9 +146,19 @@ module riscv_cpu (
             csr_mepc    <= 32'h0000_0000;
             csr_mcause  <= 32'h0000_0000;
         end else begin
-            if (ecc_trap_fire) begin
+            if (ls_trap_fire) begin
+                csr_mepc       <= PC_EX;
+                csr_mcause     <= MemRead_EX ? 32'd4 : 32'd6; // Load / Store address misaligned
+                csr_mstatus[7] <= csr_mstatus[3]; // MPIE <= MIE
+                csr_mstatus[3] <= 1'b0;          // Clear MIE
+            end else if (ecc_trap_fire) begin
                 csr_mepc       <= PC_ID;
                 csr_mcause     <= 32'h8000_0010; // Hardware Fault Exception Trap
+                csr_mstatus[7] <= csr_mstatus[3]; // MPIE <= MIE
+                csr_mstatus[3] <= 1'b0;          // Clear MIE
+            end else if (jump_trap_fire) begin
+                csr_mepc       <= PC_ID;
+                csr_mcause     <= 32'd0;         // Instruction address misaligned
                 csr_mstatus[7] <= csr_mstatus[3]; // MPIE <= MIE
                 csr_mstatus[3] <= 1'b0;          // Clear MIE
             end else if (trap_pending && !stall_ID) begin
@@ -182,13 +206,12 @@ module riscv_cpu (
     assign PCPlus4_IF = PC_IF + 32'd4;
     
     always_comb begin
-        if (ecc_trap_fire) begin
-            PCNext_IF = csr_mtvec;
-        end else if (trap_pending) begin
-            PCNext_IF = csr_mtvec;
+        // mtvec[1:0] is the MODE field and mepc[1:0] is zero with IALIGN=32
+        if (sync_trap_fire || trap_pending) begin
+            PCNext_IF = {csr_mtvec[31:2], 2'b00};
         end else if (is_mret) begin
-            PCNext_IF = csr_mepc;
-        end else if (branch_taken_ID || (Jump_ID && !branch_raw_hazard)) begin
+            PCNext_IF = {csr_mepc[31:2], 2'b00};
+        end else if (jump_redirect) begin
             PCNext_IF = PCTarget_ID;
         end else begin
             PCNext_IF = PCPlus4_IF;
@@ -198,13 +221,13 @@ module riscv_cpu (
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             PC_IF <= 32'd0;
-        end else if (!stall_IF || ecc_trap_fire) begin
+        end else if (!stall_IF || sync_trap_fire) begin
             PC_IF <= PCNext_IF;
         end
     end
     
     logic [31:0] imem_addr;
-    assign imem_addr = (!rst_n) ? 32'd0 : (!stall_IF || ecc_trap_fire) ? PCNext_IF : PC_IF;
+    assign imem_addr = (!rst_n) ? 32'd0 : (!stall_IF || sync_trap_fire) ? PCNext_IF : PC_IF;
 
     imem #(
         .MEM_WORDS(4096)
@@ -215,7 +238,7 @@ module riscv_cpu (
     );
     
     // TẦNG PIPELINE: IF/ID
-    wire flush_IF_ID = flush_ID | trap_pending | is_mret | ecc_trap_fire;
+    wire flush_IF_ID = flush_ID | trap_pending | is_mret | sync_trap_fire;
     pipe_if_id u_pipe_if_id (
         .clk        (clk),
         .rst_n      (rst_n),
@@ -298,8 +321,8 @@ module riscv_cpu (
         .branch_taken  (branch_taken_ID)
     );
     
-    // Lệnh JALR có đích là rs1 + imm. Lệnh Branch/JAL có đích là PC + imm.
-    assign PCTarget_ID = is_jalr_ID ? (rs1_data_ID + Imm_ID) : (PC_ID + Imm_ID);
+    // Lệnh JALR có đích là (rs1 + imm) với bit 0 bị xóa. Lệnh Branch/JAL có đích là PC + imm.
+    assign PCTarget_ID = is_jalr_ID ? ((rs1_data_ID + Imm_ID) & ~32'd1) : (PC_ID + Imm_ID);
     
     logic RegWrite_ID_eff;
     logic [1:0] ResultSrc_ID_eff, ALUSrcA_ID_eff, ALUSrcB_ID_eff;
@@ -334,6 +357,7 @@ module riscv_cpu (
     wire [1:0]  pipe_id_ex_ALUSrcA_in   = stall_EX ? ALUSrcA_EX   : ALUSrcA_ID_eff;
     wire [1:0]  pipe_id_ex_ALUSrcB_in   = stall_EX ? ALUSrcB_EX   : ALUSrcB_ID_eff;
     wire [3:0]  pipe_id_ex_ALUOp_in     = stall_EX ? ALUOp_EX     : ALUOp_ID_eff;
+    wire [2:0]  pipe_id_ex_funct3_in    = stall_EX ? funct3_EX    : funct3;
 
     wire [31:0] pipe_id_ex_pc_in        = stall_EX ? PC_EX        : PC_ID;
     wire [31:0] pipe_id_ex_rs1_data_in  = stall_EX ? forward_valA : rs1_data_ID;
@@ -346,7 +370,7 @@ module riscv_cpu (
     pipe_id_ex u_pipe_id_ex (
         .clk           (clk),
         .rst_n         (rst_n),
-        .flush         (flush_EX | trap_pending | ecc_trap_fire),
+        .flush         (flush_EX | trap_pending | sync_trap_fire),
         
         .RegWrite_in   (pipe_id_ex_RegWrite_in),
         .ResultSrc_in  (pipe_id_ex_ResultSrc_in),
@@ -357,6 +381,7 @@ module riscv_cpu (
         .ALUSrcA_in    (pipe_id_ex_ALUSrcA_in),
         .ALUSrcB_in    (pipe_id_ex_ALUSrcB_in),
         .ALUOp_in      (pipe_id_ex_ALUOp_in),
+        .funct3_in     (pipe_id_ex_funct3_in),
         
         .pc_in         (pipe_id_ex_pc_in),
         .rs1_data_in   (pipe_id_ex_rs1_data_in),
@@ -375,6 +400,7 @@ module riscv_cpu (
         .ALUSrcA_out   (ALUSrcA_EX),
         .ALUSrcB_out   (ALUSrcB_EX),
         .ALUOp_out     (ALUOp_EX),
+        .funct3_out    (funct3_EX),
         
         .pc_out        (PC_EX),
         .rs1_data_out  (rs1_data_EX),
@@ -452,10 +478,11 @@ module riscv_cpu (
     );
     
     // TẦNG PIPELINE: EX/MEM (có hỗ trợ stall_MEM giữ trạng thái khi có memory wait-state)
-    wire        pipe_ex_mem_RegWrite_in   = stall_MEM ? RegWrite_MEM   : RegWrite_EX;
+    wire        pipe_ex_mem_RegWrite_in   = stall_MEM ? RegWrite_MEM   : (RegWrite_EX && !ls_trap_fire);
     wire [1:0]  pipe_ex_mem_ResultSrc_in  = stall_MEM ? ResultSrc_MEM  : ResultSrc_EX;
-    wire        pipe_ex_mem_MemWrite_in   = stall_MEM ? MemWrite_MEM   : MemWrite_EX;
-    wire        pipe_ex_mem_MemRead_in    = stall_MEM ? MemRead_MEM    : MemRead_EX;
+    wire        pipe_ex_mem_MemWrite_in   = stall_MEM ? MemWrite_MEM   : (MemWrite_EX && !ls_trap_fire);
+    wire        pipe_ex_mem_MemRead_in    = stall_MEM ? MemRead_MEM    : (MemRead_EX && !ls_trap_fire);
+    wire [2:0]  pipe_ex_mem_funct3_in     = stall_MEM ? funct3_MEM     : funct3_EX;
     wire [31:0] pipe_ex_mem_alu_result_in = stall_MEM ? ALUResult_MEM  : ALUResult_EX;
     wire [31:0] pipe_ex_mem_rs2_data_in   = stall_MEM ? WriteData_MEM  : forward_valB;
     wire [4:0]  pipe_ex_mem_rd_addr_in    = stall_MEM ? rd_addr_MEM    : rd_addr_EX;
@@ -469,6 +496,7 @@ module riscv_cpu (
         .ResultSrc_in    (pipe_ex_mem_ResultSrc_in),
         .MemWrite_in     (pipe_ex_mem_MemWrite_in),
         .MemRead_in      (pipe_ex_mem_MemRead_in),
+        .funct3_in       (pipe_ex_mem_funct3_in),
         
         .alu_result_in   (pipe_ex_mem_alu_result_in),
         .rs2_data_in     (pipe_ex_mem_rs2_data_in),
@@ -479,6 +507,7 @@ module riscv_cpu (
         .ResultSrc_out   (ResultSrc_MEM),
         .MemWrite_out    (MemWrite_MEM),
         .MemRead_out     (MemRead_MEM),
+        .funct3_out      (funct3_MEM),
         
         .alu_result_out  (ALUResult_MEM),
         .rs2_data_out    (WriteData_MEM),
@@ -487,12 +516,59 @@ module riscv_cpu (
     );
     
     // TẦNG 4: TRUY XUẤT BỘ NHỚ (MEM)
-    assign mem_addr  = ALUResult_MEM;
-    assign mem_wdata = WriteData_MEM;
+    // The bus sees word addresses only: the byte lane is carried by mem_wstrb on stores and selected here on loads.
+    assign mem_addr  = {ALUResult_MEM[31:2], 2'b00};
     assign mem_write = MemWrite_MEM;
     assign mem_valid = MemRead_MEM | MemWrite_MEM;
-    
-    assign ReadData_MEM = mem_rdata;
+
+    logic [31:0] store_data;
+    logic [3:0]  store_strb;
+    logic [7:0]  load_byte;
+    logic [15:0] load_half;
+
+    always_comb begin
+        case (funct3_MEM[1:0])
+            2'b00: begin // SB
+                store_data = {4{WriteData_MEM[7:0]}};
+                store_strb = 4'b0001 << ALUResult_MEM[1:0];
+            end
+            2'b01: begin // SH
+                store_data = {2{WriteData_MEM[15:0]}};
+                store_strb = ALUResult_MEM[1] ? 4'b1100 : 4'b0011;
+            end
+            default: begin // SW
+                store_data = WriteData_MEM;
+                store_strb = 4'b1111;
+            end
+        endcase
+
+        load_half = ALUResult_MEM[1] ? mem_rdata[31:16] : mem_rdata[15:0];
+        load_byte = ALUResult_MEM[0] ? load_half[15:8] : load_half[7:0];
+        case (funct3_MEM)
+            3'b000:  ReadData_MEM = {{24{load_byte[7]}}, load_byte};   // LB
+            3'b001:  ReadData_MEM = {{16{load_half[15]}}, load_half};  // LH
+            3'b100:  ReadData_MEM = {24'd0, load_byte};               // LBU
+            3'b101:  ReadData_MEM = {16'd0, load_half};               // LHU
+            default: ReadData_MEM = mem_rdata;                        // LW
+        endcase
+    end
+
+    assign mem_wdata = store_data;
+    assign mem_wstrb = MemWrite_MEM ? store_strb : 4'b0000;
+
+`ifndef SYNTHESIS
+    always @(posedge clk or negedge rst_n) begin
+        if (rst_n) begin
+            if (PC_IF[1:0] != 2'b00) begin
+                $fatal(1, "SVA-FAIL [SVA-CPU FAIL] CPU-08: PC_IF is not word aligned!");
+            end
+            if (mem_valid && ((funct3_MEM[1] && ALUResult_MEM[1:0] != 2'b00) ||
+                              (funct3_MEM[1:0] == 2'b01 && ALUResult_MEM[0]))) begin
+                $fatal(1, "SVA-FAIL [SVA-CPU FAIL] CPU-18: misaligned access reached MEM!");
+            end
+        end
+    end
+`endif
 
     // TẦNG PIPELINE: MEM/WB (chèn bubble khi MEM đang chờ bus phản hồi mem_ready)
     wire pipe_mem_wb_RegWrite_in = stall_MEM ? 1'b0 : RegWrite_MEM;

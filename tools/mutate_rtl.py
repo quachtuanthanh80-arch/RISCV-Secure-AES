@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Mutation testing for riscv-secure-aes: measures how many injected RTL defects the test suites catch.
-Targets: hazard unit and ALU (Icarus testbenches), AES-256 IP (Verilator Gate 2 + Gate 3 in WSL on a private
+Targets: hazard unit, CPU load/store path and ALU (Icarus testbenches), AES-256 IP (Verilator Gate 2 + Gate 3 in WSL on a private
 copy of rtl/, CFG_MODE=1) and the CPU-to-AXI master bridge. Exit 1 if a mutant cannot be applied or the kill
 rate is below 90%.
 """
@@ -75,6 +75,7 @@ TB_BRIDGE_SV = """`timescale 1ns/1ps
 module tb_bridge;
     logic clk, rst_n;
     logic [31:0] mem_addr, mem_wdata, mem_rdata;
+    logic [3:0]  mem_wstrb, cap_wstrb;
     logic mem_write, mem_valid, mem_ready;
     logic [31:0] m_axi_awaddr, m_axi_wdata, m_axi_araddr, m_axi_rdata;
     logic [2:0]  m_axi_awprot, m_axi_arprot;
@@ -110,7 +111,7 @@ module tb_bridge;
         end else begin
             w_stall <= (m_axi_wvalid && !w_cap && w_stall != 2'd2) ? w_stall + 2'd1 : (m_axi_wvalid ? w_stall : 2'd0);
             if (m_axi_awvalid && m_axi_awready) begin aw_cap <= 1; cap_awaddr <= m_axi_awaddr; end
-            if (m_axi_wvalid && m_axi_wready)   begin w_cap  <= 1; cap_wdata  <= m_axi_wdata;  end
+            if (m_axi_wvalid && m_axi_wready)   begin w_cap  <= 1; cap_wdata  <= m_axi_wdata; cap_wstrb <= m_axi_wstrb; end
             if (aw_cap && w_cap && !m_axi_bvalid) m_axi_bvalid <= 1;
             if (m_axi_bvalid && m_axi_bready) begin m_axi_bvalid <= 0; aw_cap <= 0; w_cap <= 0; end
             if (m_axi_arvalid && m_axi_arready) begin ar_cap <= 1; cap_araddr <= m_axi_araddr; end
@@ -133,15 +134,15 @@ module tb_bridge;
     endtask
 
     initial begin
-        rst_n = 0; mem_valid = 0; mem_write = 0; mem_addr = 0; mem_wdata = 0;
+        rst_n = 0; mem_valid = 0; mem_write = 0; mem_addr = 0; mem_wdata = 0; mem_wstrb = 0;
         repeat (3) @(posedge clk);
         rst_n = 1;
         @(posedge clk); #1;
 
-        mem_addr = 32'h0000_1000; mem_wdata = 32'h0000_1234; mem_write = 1; mem_valid = 1;
+        mem_addr = 32'h0000_1000; mem_wdata = 32'h0000_1234; mem_wstrb = 4'b0011; mem_write = 1; mem_valid = 1;
         wait_ready("write");
-        if (cap_awaddr !== 32'h0000_1000 || cap_wdata !== 32'h0000_1234) begin
-            $display("[FAIL] write payload: awaddr=%h wdata=%h", cap_awaddr, cap_wdata);
+        if (cap_awaddr !== 32'h0000_1000 || cap_wdata !== 32'h0000_1234 || cap_wstrb !== 4'b0011) begin
+            $display("[FAIL] write payload: awaddr=%h wdata=%h wstrb=%b", cap_awaddr, cap_wdata, cap_wstrb);
             $fatal(1);
         end
         // The CPU holds the request across the edge that samples mem_ready (cpu_to_axi_master_sva stability rule)
@@ -304,6 +305,63 @@ def test_hazard_unit_mutants(mut_dir: Path) -> List[Tuple[str, str, bool, str]]:
         caught, reason = judge(src.replace(tgt, rep))
         results.append((mid, f"hazard_unit: {desc}", caught, reason))
 
+    return results
+
+
+LSU_MUTANTS = [
+    # (id, description, target, replacement), all in rtl/cpu/riscv_cpu.sv
+    ("LSU_M1", "store strobes fixed to all ones", "MemWrite_MEM ? store_strb : 4'b0000;", "4'b1111;"),
+    ("LSU_M2", "LB not sign extended", "{{24{load_byte[7]}}, load_byte};", "{24'd0, load_byte};"),
+    ("LSU_M3", "load byte lane not selected", "ALUResult_MEM[1] ? mem_rdata[31:16] : mem_rdata[15:0];", "mem_rdata[15:0];"),
+    ("LSU_M4", "JALR keeps target bit 0", "((rs1_data_ID + Imm_ID) & ~32'd1)", "(rs1_data_ID + Imm_ID)"),
+    ("LSU_M5", "misaligned store still reaches MEM", "(MemWrite_EX && !ls_trap_fire);", "MemWrite_EX;"),
+    ("LSU_M6", "mepc of a load/store trap points to ID", "csr_mepc       <= PC_EX;", "csr_mepc       <= PC_ID;"),
+    ("LSU_M7", "misaligned jump target not trapped", "jump_redirect && PCTarget_ID[1] && !stall_ID;", "1'b0;"),
+    ("LSU_M8", "trap redirect lost under a load-use stall",
+     "end else if (!stall_IF || sync_trap_fire) begin", "end else if (!stall_IF) begin"),
+]
+
+
+def test_lsu_mutants(mut_dir: Path) -> List[Tuple[str, str, bool, str]]:
+    """Runs the redteam sub-word, JALR and misaligned-trap checks against mutants of riscv_cpu.sv."""
+    sys.path.insert(0, str(REPO_ROOT / "tb" / "redteam"))
+    import run_redteam as rt
+
+    checks = [("cpu_07", rt.check_cpu_07_subword_mem), ("cpu_08", rt.check_cpu_08_jalr_bit0),
+              ("cpu_18_mem", rt.check_cpu_18_mem_misaligned), ("cpu_18_jump", rt.check_cpu_18_jump_misaligned)]
+    src = (REPO_ROOT / "rtl" / "cpu" / "riscv_cpu.sv").read_text(encoding="utf-8").replace("\r\n", "\n")
+    mut_cpu = mut_dir / "riscv_cpu.sv"
+    default_vvp = rt.asm.SIM_VVP
+
+    def judge(cpu_src: str) -> Tuple[bool, str]:
+        mut_cpu.write_text(cpu_src, encoding="utf-8")
+        rt.asm._compiled = False
+        try:
+            rt.asm.ensure_compiled()
+        except RuntimeError:
+            return False, "Baseline failed: compile error (not a kill)"
+        for name, check in checks:
+            if not check()[0]:
+                return True, f"Caught by redteam {name}"
+        return False, "Survived"
+
+    results = []
+    rt.asm.RTL_OVERRIDES["riscv_cpu.sv"] = mut_cpu
+    rt.asm.SIM_VVP = mut_dir / "mut_lsu.vvp"
+    try:
+        base_caught, base_reason = judge(src)
+        if base_caught or base_reason != "Survived":
+            return [("LSU_BASE", "riscv_cpu: unmutated baseline", False, f"Baseline failed: {base_reason}")]
+        for mid, desc, tgt, rep in LSU_MUTANTS:
+            if src.count(tgt) != 1:
+                results.append((mid, f"riscv_cpu: {desc}", False, f"Target string matched {src.count(tgt)} times"))
+                continue
+            caught, reason = judge(src.replace(tgt, rep))
+            results.append((mid, f"riscv_cpu: {desc}", caught, reason))
+    finally:
+        rt.asm.RTL_OVERRIDES.clear()
+        rt.asm.SIM_VVP = default_vvp
+        rt.asm._compiled = False
     return results
 
 
@@ -489,6 +547,11 @@ def test_bridge_mutants(mut_dir: Path) -> List[Tuple[str, str, bool, str]]:
             "mem_rdata    <= m_axi_rdata;",
             "mem_rdata    <= {C_M_AXI_DATA_WIDTH{1'b0}};",
         ),
+        "BRG_M5": (
+            "WSTRB fixed to all ones",
+            "m_axi_wstrb   <= mem_wstrb;",
+            "m_axi_wstrb   <= {(C_M_AXI_DATA_WIDTH/8){1'b1}};",
+        ),
     }
 
     base_brg = mut_dir / "cpu_to_axi_master.v"
@@ -517,23 +580,26 @@ def run_mutation_campaign() -> int:
     print("=" * 80)
     print("      RTL MUTATION TESTING CAMPAIGN (T08 BASELINE MEASUREMENT)")
     print("=" * 80)
-    print("Evaluating test suite kill rate across hazard unit, ALU, AES-256 IP and CPU-to-AXI bridge...\n")
+    print("Evaluating test suite kill rate across hazard unit, CPU load/store, ALU, AES-256 IP and CPU-to-AXI bridge...\n")
 
     all_results = []
 
-    print("[1/4] Evaluating Hazard Unit Mutants (7 Mutants)...")
+    print("[1/5] Evaluating Hazard Unit Mutants (7 Mutants)...")
     hz_res = test_hazard_unit_mutants(MUT_BUILD_DIR)
     all_results.extend(hz_res)
 
-    print("[2/4] Evaluating ALU Mutants (5 Mutants)...")
+    print(f"[2/5] Evaluating CPU load/store, JALR and misaligned-trap Mutants ({len(LSU_MUTANTS)} Mutants)...")
+    all_results.extend(test_lsu_mutants(MUT_BUILD_DIR))
+
+    print("[3/5] Evaluating ALU Mutants (5 Mutants)...")
     alu_res = test_alu_mutants(MUT_BUILD_DIR)
     all_results.extend(alu_res)
 
-    print(f"[3/4] Evaluating AES-256 IP Mutants ({len(AES_MUTANTS)} Mutants, Gate 2 + Gate 3, CFG_MODE=1)...")
+    print(f"[4/5] Evaluating AES-256 IP Mutants ({len(AES_MUTANTS)} Mutants, Gate 2 + Gate 3, CFG_MODE=1)...")
     aes_res = test_aes_mutants(MUT_BUILD_DIR)
     all_results.extend(aes_res)
 
-    print("[4/4] Evaluating CPU-to-AXI Bridge Mutants (4 Mutants)...")
+    print("[5/5] Evaluating CPU-to-AXI Bridge Mutants (5 Mutants)...")
     brg_res = test_bridge_mutants(MUT_BUILD_DIR)
     all_results.extend(brg_res)
 

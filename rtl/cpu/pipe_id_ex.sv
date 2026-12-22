@@ -13,6 +13,7 @@ module pipe_id_ex (
     input  logic [1:0]  ALUSrcA_in,
     input  logic [1:0]  ALUSrcB_in,
     input  logic [3:0]  ALUOp_in,
+    input  logic [2:0]  funct3_in,
     
     input  logic [31:0] pc_in,
     input  logic [31:0] rs1_data_in,
@@ -31,6 +32,7 @@ module pipe_id_ex (
     output logic [1:0]  ALUSrcA_out,
     output logic [1:0]  ALUSrcB_out,
     output logic [3:0]  ALUOp_out,
+    output logic [2:0]  funct3_out,
     
     output logic [31:0] pc_out,
     output logic [31:0] rs1_data_out,
@@ -52,6 +54,7 @@ module pipe_id_ex (
             ALUSrcA_out   <= 0;
             ALUSrcB_out   <= 0;
             ALUOp_out     <= 0;
+            funct3_out    <= 0;
             
             pc_out        <= 0;
             rs1_data_out  <= 0;
@@ -70,6 +73,7 @@ module pipe_id_ex (
             ALUSrcA_out   <= 0;
             ALUSrcB_out   <= 0;
             ALUOp_out     <= 0;
+            funct3_out    <= 0;
             
             pc_out        <= 0;
             rs1_data_out  <= 0;
@@ -88,6 +92,7 @@ module pipe_id_ex (
             ALUSrcA_out   <= ALUSrcA_in;
             ALUSrcB_out   <= ALUSrcB_in;
             ALUOp_out     <= ALUOp_in;
+            funct3_out    <= funct3_in;
             
             pc_out        <= pc_in;
             rs1_data_out  <= rs1_data_in;

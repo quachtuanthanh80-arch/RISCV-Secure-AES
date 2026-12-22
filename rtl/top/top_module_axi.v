@@ -25,6 +25,7 @@ module top_module_axi #(
     wire [31:0] cpu_mem_addr;
     wire        cpu_mem_write;
     wire [31:0] cpu_mem_wdata;
+    wire [3:0]  cpu_mem_wstrb;
     wire        cpu_mem_valid;
     wire        cpu_mem_ready;
     wire [31:0] cpu_mem_rdata;
@@ -118,6 +119,7 @@ module top_module_axi #(
         .mem_addr  (cpu_mem_addr),
         .mem_write (cpu_mem_write),
         .mem_wdata (cpu_mem_wdata),
+        .mem_wstrb (cpu_mem_wstrb),
         .mem_valid (cpu_mem_valid),
         .mem_ready (cpu_mem_ready),
         .mem_rdata (cpu_mem_rdata),
@@ -144,6 +146,7 @@ module top_module_axi #(
         .mem_addr      (cpu_mem_addr),
         .mem_write     (cpu_mem_write),
         .mem_wdata     (cpu_mem_wdata),
+        .mem_wstrb     (cpu_mem_wstrb),
         .mem_valid     (cpu_mem_valid),
         .mem_ready     (cpu_mem_ready),
         .mem_rdata     (cpu_mem_rdata),

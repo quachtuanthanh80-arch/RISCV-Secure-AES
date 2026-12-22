@@ -87,7 +87,7 @@ def fuzz_seed_mismatches(seed, lat):
 
 def run_cpu_fuzz(lat, n_seeds=150):
     asm.ensure_compiled()
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
         mismatches = sum(pool.map(lambda seed: fuzz_seed_mismatches(seed, lat), range(n_seeds)))
     return mismatches == 0, f"mismatches: {mismatches}/{n_seeds} (target: 0)"
 
@@ -192,45 +192,126 @@ def check_cpu_06_mem_stall_stale():
     return passed, f"x7 with LAT=2: {x7_val} (expected: 8)"
 
 
-def check_cpu_07_subword_mem():
-    asm.ensure_compiled()
-    p = {
-        0: asm.U(0x12345, 1),
-        1: asm.addi(1, 1, 0x678),
-        2: asm.sw(1, 0, 0x100),
-        3: asm.NOP,
-        4: asm.lb(2, 0, 0x101),
-        5: asm.lbu(3, 0, 0x103),
-        6: asm.lh(4, 0, 0x102)
-    }
-    out = asm.run(p, ["NCYC=30"])
-    x2_val = None
+def parse_state(out):
+    """Final architectural state printed by tb.sv: x registers, data words by address, pc/CSR fields."""
+    regs, mem, csr = {}, {}, {}
     for line in out.splitlines():
-        if line.startswith("x2="):
-            x2_val = int(line.split("=")[1], 16)
-    # lb(0x101) from 0x12345678 should be 0x56 or 0xffffff56, not raw word 0x12345678
-    passed = (x2_val in (0x56, 0xffffff56))
-    return passed, f"lb(0x101): {hex(x2_val) if x2_val is not None else 'None'} (expected: 0x56/0xffffff56)"
+        if line.startswith("x") and "=" in line:
+            k, v = line.split("=")
+            regs[int(k[1:])] = int(v, 16)
+        elif line.startswith("dm["):
+            k, v = line.split("=")
+            mem[(int(k[3:-1]) - 64) * 4 + 0x100] = int(v, 16)
+        elif line.startswith("pc="):
+            csr = {k: int(v, 16) for k, v in (f.split("=") for f in line.split())}
+    return regs, mem, csr
+
+
+def check_cpu_07_subword_mem():
+    """Every load/store width at every aligned byte offset, at memory latency 0/1/3."""
+    asm.ensure_compiled()
+    word, data = 0x8091A2F3, 0xCAFE87C6
+    bad, total = [], 0
+    for lat in (0, 1, 3):
+        for name, f3, size, signed in (("lb", 0, 1, True), ("lbu", 4, 1, False), ("lh", 1, 2, True),
+                                       ("lhu", 5, 2, False), ("lw", 2, 4, False)):
+            for off in range(0, 4, size):
+                p = {0: asm.U((word + 0x800) >> 12, 1), 1: asm.addi(1, 1, word & 0xFFF), 2: asm.sw(1, 0, 0x100),
+                     3: asm.I(0x100 + off, 0, f3, 2, 0x03), 4: asm.addi(3, 2, 0)}
+                regs, _, _ = parse_state(asm.run(p, [f"LAT={lat}", "NCYC=60"]))
+                exp = (word >> (8 * off)) & ((1 << (8 * size)) - 1)
+                if signed and exp >> (8 * size - 1):
+                    exp |= (0xFFFFFFFF << (8 * size)) & 0xFFFFFFFF
+                total += 1
+                if regs.get(2) != exp or regs.get(3) != exp:
+                    bad.append(f"{name}+{off}/LAT{lat}={regs.get(2, 0):08x} exp {exp:08x}")
+        for name, f3, size in (("sb", 0, 1), ("sh", 1, 2), ("sw", 2, 4)):
+            for off in range(0, 4, size):
+                p = {0: asm.U((word + 0x800) >> 12, 1), 1: asm.addi(1, 1, word & 0xFFF), 2: asm.sw(1, 0, 0x100),
+                     3: asm.U((data + 0x800) >> 12, 2), 4: asm.addi(2, 2, data & 0xFFF),
+                     5: asm.S(0x100 + off, 2, 0, f3)}
+                _, mem, _ = parse_state(asm.run(p, [f"LAT={lat}", "NCYC=60"]))
+                mask = ((1 << (8 * size)) - 1) << (8 * off)
+                exp = (word & ~mask) | ((data << (8 * off)) & mask)
+                total += 1
+                if mem.get(0x100) != exp:
+                    bad.append(f"{name}+{off}/LAT{lat}={mem.get(0x100, 0):08x} exp {exp:08x}")
+    return not bad, f"{total - len(bad)}/{total} cases ok" + (f"; first: {bad[0]}" if bad else "")
 
 
 def check_cpu_08_jalr_bit0():
+    """JALR to an odd rs1+imm lands on the even address and links pc+4."""
     asm.ensure_compiled()
-    p = {
-        0: asm.addi(5, 0, 0x21),
-        1: asm.NOP, 2: asm.NOP,
-        3: asm.jalr(1, 5, 0),
-        4: asm.addi(9, 0, 1),
-        5: asm.addi(9, 0, 2),
-        6: asm.NOP, 7: asm.NOP,
-        8: asm.addi(10, 0, 0x55)
-    }
-    out = asm.run(p, ["NCYC=25"])
-    pc_val = None
-    for line in out.splitlines():
-        if line.startswith("pc="):
-            pc_val = int(line.split()[0].split("=")[1], 16)
-    passed = (pc_val is not None and (pc_val & 1) == 0)
-    return passed, f"PC after JALR 0x21: {hex(pc_val) if pc_val is not None else 'None'} (bit 0: {pc_val & 1 if pc_val is not None else 'None'})"
+    bad = []
+    for base, imm in ((0x21, 0), (0x20, 1), (0x23, -2)):
+        p = {0: asm.addi(5, 0, base), 3: asm.jalr(1, 5, imm), 4: asm.addi(9, 0, 1), 5: asm.addi(9, 0, 2),
+             8: asm.addi(10, 0, 0x55), 9: asm.J(0, 0)}
+        regs, _, csr = parse_state(asm.run(p, ["NCYC=25"]))
+        if (csr.get("pc", 1) & 1) or regs.get(1) != 0x10 or regs.get(9) != 0 or regs.get(10) != 0x55:
+            bad.append(f"rs1={base:#x} imm={imm}: pc={csr.get('pc', 0):#x} x1={regs.get(1, 0):#x} "
+                       f"x9={regs.get(9)} x10={regs.get(10, 0):#x}")
+    return not bad, bad[0] if bad else "3/3 odd targets land on the even address"
+
+
+def check_cpu_08_csr_target_align():
+    """mtvec and mepc low bits never reach the PC (mtvec[1:0] is MODE, mepc[1:0] is zero with IALIGN=32)."""
+    asm.ensure_compiled()
+    p = {0: asm.addi(5, 0, 0x81), 3: asm.csrrw(0, asm.MTVEC, 5), 4: asm.addi(6, 0, 0xA3), 5: asm.NOP, 6: asm.NOP,
+         7: asm.lw(7, 0, 0x101), 32: asm.csrrw(0, asm.MEPC, 6), 33: asm.MRET, 40: asm.addi(10, 0, 0x55),
+         41: asm.J(0, 0)}
+    regs, _, csr = parse_state(asm.run(p, ["NCYC=40"]))
+    passed = regs.get(10) == 0x55 and (csr.get("pc", 1) & 3) == 0
+    return passed, f"x10={regs.get(10, 0):#x} (expected 0x55), pc={csr.get('pc', 0):#x}"
+
+
+TRAP_HANDLER = {16: asm.csrrs(20, asm.MEPC, 0), 17: asm.csrrs(21, asm.MCAUSE, 0), 18: asm.csrrs(22, asm.MIE, 0),
+                19: asm.addi(23, 0, 1), 20: asm.J(0, 0)}
+
+
+def check_cpu_18_mem_misaligned():
+    """Misaligned load/store traps precisely: cause 4/6, mepc, older ops commit, faulting and younger ops do not."""
+    asm.ensure_compiled()
+    cases = [("lh", 1, 0x03, (1, 3)), ("lhu", 5, 0x03, (1, 3)), ("lw", 2, 0x03, (1, 2, 3)),
+             ("sh", 1, 0x23, (1, 3)), ("sw", 2, 0x23, (1, 2, 3))]
+    younger = {"csr": asm.csrrs(0, asm.MIE, 5), "use": asm.add(9, 3, 3), "jump": asm.J(20, 9)}
+    bad, total = [], 0
+    for lat in (0, 1, 3):
+        for name, f3, opc, offs in cases:
+            for off in offs:
+                for yname, yop in younger.items():
+                    fault = asm.I(off, 1, f3, 3, 0x03) if opc == 0x03 else asm.S(off, 2, 1, f3)
+                    p = {0: asm.addi(1, 0, 0x100), 1: asm.addi(2, 0, 0x5A5), 2: asm.addi(3, 0, 0x111),
+                         3: asm.addi(5, 0, 0x700), 4: asm.sw(2, 1, 4), 5: asm.NOP, 6: asm.NOP,
+                         7: asm.lw(11, 1, 4), 8: fault, 9: yop, 10: asm.sw(2, 1, 8), 11: asm.addi(12, 0, 9)}
+                    p.update(TRAP_HANDLER)
+                    regs, mem, _ = parse_state(asm.run(p, [f"LAT={lat}", "NCYC=70"]))
+                    got = (regs.get(20), regs.get(21), regs.get(22), regs.get(23), regs.get(3), regs.get(9),
+                           regs.get(11), regs.get(12), mem.get(0x100), mem.get(0x108))
+                    exp = (0x20, 4 if opc == 0x03 else 6, 0, 1, 0x111, 0, 0x5A5, 0, 0, 0)
+                    total += 1
+                    if got != exp:
+                        bad.append(f"{name}+{off}/{yname}/LAT{lat} got {got}")
+    return not bad, f"{total - len(bad)}/{total} cases ok" + (f"; first: {bad[0]}" if bad else "")
+
+
+def check_cpu_18_jump_misaligned():
+    """A taken jump/branch to pc[1]=1 traps with cause 0 on the jump itself and does not link; untaken does not trap."""
+    asm.ensure_compiled()
+    cases = [("jal", asm.J(6, 9), True), ("jalr", asm.jalr(9, 1, 0), True), ("jalr_odd", asm.jalr(9, 1, 1), True),
+             ("beq_taken", asm.B(6, 0, 0, 0), True), ("bne_untaken", asm.B(6, 0, 0, 1), False)]
+    bad, total = [], 0
+    for lat in (0, 1, 3):
+        for name, jump, traps in cases:
+            p = {0: asm.addi(1, 0, 0x32), 1: asm.addi(21, 0, 0x7F), 5: asm.lw(11, 0, 0x104), 6: jump,
+                 7: asm.addi(12, 0, 9), 8: asm.J(0, 0)}
+            p.update(TRAP_HANDLER)
+            regs, _, _ = parse_state(asm.run(p, [f"LAT={lat}", "NCYC=50"]))
+            got = (regs.get(23), regs.get(20), regs.get(21), regs.get(9), regs.get(12))
+            exp = (1, 0x18, 0, 0, 0) if traps else (0, 0, 0x7F, 0, 9)
+            total += 1
+            if got != exp:
+                bad.append(f"{name}/LAT{lat} got {got}")
+    return not bad, f"{total - len(bad)}/{total} cases ok" + (f"; first: {bad[0]}" if bad else "")
 
 
 def check_cpu_09_branch_irq_loss():
@@ -290,7 +371,10 @@ CHECKS = [
     ("cpu_04_fwd_symmetry", "CPU-04: Forwarding precedence and symmetry checks across EX/MEM/WB", check_cpu_04_fwd_symmetry),
     ("cpu_06_mem_stall_stale", "CPU-06: Stale operand in EX after memory wait-state (stall_EX)", check_cpu_06_mem_stall_stale),
     ("cpu_07_subword_mem", "CPU-07: Subword load/store byte/halfword sign/zero extension", check_cpu_07_subword_mem),
+    ("cpu_18_mem_misaligned", "CPU-18: Precise trap on misaligned load (cause 4) and store (cause 6)", check_cpu_18_mem_misaligned),
+    ("cpu_18_jump_misaligned", "CPU-18: Instruction-address-misaligned trap (cause 0) on jump/branch", check_cpu_18_jump_misaligned),
     ("cpu_08_jalr_bit0", "CPU-08: JALR target address bit 0 clearing to even boundary", check_cpu_08_jalr_bit0),
+    ("cpu_08_csr_target_align", "CPU-08: mtvec/mepc low bits masked on trap entry and mret", check_cpu_08_csr_target_align),
     ("cpu_09_branch_irq_loss", "CPU-09: Taken branch in ID dropped upon concurrent IRQ", check_cpu_09_branch_irq_loss),
     ("cpu_11_illegal_instr", "CPU-11: Illegal instruction trap decoding (0xFFFFFFFF)", check_cpu_11_illegal_instr),
 ]
@@ -325,14 +409,19 @@ def main():
 
     start_time = time.time()
 
-    for cid, desc, fn in CHECKS:
+    def execute(fn):
         t0 = time.time()
         try:
             actual_pass, msg = fn()
         except Exception as e:
             actual_pass, msg = False, f"EXCEPTION: {e}"
-        dt = time.time() - t0
+        return actual_pass, msg, time.time() - t0
 
+    asm.ensure_compiled()
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        outcomes = list(pool.map(execute, [fn for _, _, fn in CHECKS]))
+
+    for (cid, desc, _), (actual_pass, msg, dt) in zip(CHECKS, outcomes):
         is_known_fail = cid in known_failing
 
         if is_known_fail and actual_pass:

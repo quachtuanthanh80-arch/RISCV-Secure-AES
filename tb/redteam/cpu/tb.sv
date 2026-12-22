@@ -1,10 +1,10 @@
 `timescale 1ns/1ps
 module tb;
   reg clk=0, rst_n=0; always #5 clk=~clk;
-  wire [31:0] mem_addr, mem_wdata, mem_rdata; wire mem_write, mem_valid, mem_ready;
+  wire [31:0] mem_addr, mem_wdata, mem_rdata; wire [3:0] mem_wstrb; wire mem_write, mem_valid, mem_ready;
   reg irq=0;
   wire reg_write; wire [4:0] rd_addr, rs1_addr, rs2_addr; wire [31:0] alu_out, pc, pc_next; wire mem_read;
-  riscv_cpu u_cpu(.clk(clk),.rst_n(rst_n),.mem_addr(mem_addr),.mem_write(mem_write),.mem_wdata(mem_wdata),
+  riscv_cpu u_cpu(.clk(clk),.rst_n(rst_n),.mem_addr(mem_addr),.mem_write(mem_write),.mem_wdata(mem_wdata),.mem_wstrb(mem_wstrb),
     .mem_valid(mem_valid),.mem_ready(mem_ready),.mem_rdata(mem_rdata),
     .irq(irq),.reg_write(reg_write),.rd_addr(rd_addr),.rs1_addr(rs1_addr),.rs2_addr(rs2_addr),.alu_out(alu_out),
     .pc(pc),.mem_read(mem_read),.pc_next(pc_next));
@@ -17,7 +17,12 @@ module tb;
   assign mem_ready = !mem_valid || (cnt >= LAT);
   always @(posedge clk) begin
     if (mem_valid && !mem_ready) cnt<=cnt+1; else cnt<=0;
-    if (mem_write && mem_valid && mem_ready) dm[mem_addr[9:2]] <= mem_wdata;
+    if (mem_write && mem_valid && mem_ready) begin
+      if (mem_wstrb[0]) dm[mem_addr[9:2]][7:0]   <= mem_wdata[7:0];
+      if (mem_wstrb[1]) dm[mem_addr[9:2]][15:8]  <= mem_wdata[15:8];
+      if (mem_wstrb[2]) dm[mem_addr[9:2]][23:16] <= mem_wdata[23:16];
+      if (mem_wstrb[3]) dm[mem_addr[9:2]][31:24] <= mem_wdata[31:24];
+    end
   end
   always @(posedge clk) begin
     cyc <= cyc+1;

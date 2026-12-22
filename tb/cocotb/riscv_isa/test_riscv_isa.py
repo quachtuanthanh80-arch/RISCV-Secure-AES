@@ -11,6 +11,8 @@ Tests:
 6. Control Flow: JAL, JALR
 7. Conditional Branches: BEQ, BNE, BLT, BGE, BLTU, BGEU (Taken & Not Taken)
 8. Load and Store: SW and LW roundtrip through Data Memory
+9. Sub-word access: LB, LBU, LH, LHU, SB, SH at every aligned offset over the AXI bus
+10. Misaligned load/store trap and JALR with an odd target
 """
 
 import cocotb
@@ -245,3 +247,105 @@ async def test_isa_memory_roundtrip(dut):
 
     assert read_reg(dut, 3) == 0x555, f"LW failed: expected 0x555, got {hex(read_reg(dut, 3))}"
     dut._log.info("PASS: Memory SW and LW roundtrip verified")
+
+
+# ==============================================================================
+# TEST 8: Sub-word loads and stores over cpu_to_axi_master + dmem_axi
+# ==============================================================================
+LOADS = [("lb", 0, 1, True), ("lbu", 4, 1, False), ("lh", 1, 2, True), ("lhu", 5, 2, False)]
+STORES = [("sb", 0, 1), ("sh", 1, 2)]
+
+
+def load_const(value, rd):
+    """LUI + ADDI pair that builds a 32-bit constant."""
+    return [U_TYPE((value + 0x800) >> 12, rd), I_TYPE(value & 0xFFF, rd, 0, rd)]
+
+
+def dmem_word(dut, addr):
+    return dut.u_dmem_axi.u_ram.RAM[addr >> 2]
+
+
+@cocotb.test()
+async def test_isa_subword_loads(dut):
+    """LB/LBU/LH/LHU at every aligned offset select the lane and extend the sign correctly."""
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    word = 0x8091A2F3
+    cases = [(n, f3, size, sgn, off) for n, f3, size, sgn in LOADS for off in range(0, 4, size)]
+    program = [I_TYPE(0x40 + off, 0, f3, 10 + i, opcode=0x03) for i, (_, f3, _, _, off) in enumerate(cases)] + [HALT]
+    dmem_word(dut, 0x40).value = word
+    await run_micro_program(dut, program, cycles=150)
+    for i, (name, _, size, signed, off) in enumerate(cases):
+        expect = (word >> (8 * off)) & ((1 << (8 * size)) - 1)
+        if signed and expect >> (8 * size - 1):
+            expect |= (0xFFFFFFFF << (8 * size)) & 0xFFFFFFFF
+        got = read_reg(dut, 10 + i)
+        assert got == expect, f"{name} offset {off}: got {got:#010x}, expected {expect:#010x}"
+
+
+@cocotb.test()
+async def test_isa_subword_stores(dut):
+    """SB/SH at every aligned offset change only the addressed bytes of the word."""
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    word, data = 0x8091A2F3, 0xCAFE87C6
+    cases = [(n, f3, size, off) for n, f3, size in STORES for off in range(0, 4, size)]
+    program = load_const(data, 1)
+    for i, (_, f3, _, off) in enumerate(cases):
+        dmem_word(dut, 0x80 + 4 * i).value = word
+        program.append(S_TYPE(0x80 + 4 * i + off, 1, 0, funct3=f3))
+    await run_micro_program(dut, program + [HALT], cycles=150)
+    for i, (name, _, size, off) in enumerate(cases):
+        mask = ((1 << (8 * size)) - 1) << (8 * off)
+        expect = (word & ~mask) | ((data << (8 * off)) & mask)
+        got = int(dmem_word(dut, 0x80 + 4 * i).value)
+        assert got == expect, f"{name} offset {off}: got {got:#010x}, expected {expect:#010x}"
+
+
+# ==============================================================================
+# TEST 9: Misaligned access trap, JALR with an odd target
+# ==============================================================================
+@cocotb.test()
+async def test_isa_misaligned_store_trap(dut):
+    """A misaligned SW traps with mcause 6, never reaches the bus and leaves memory unchanged."""
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    program = [NOP] * 21
+    program[0] = I_TYPE(0x5A5, 0, 0, 2)
+    program[1] = S_TYPE(0x42, 2, 0)            # sw x2, 0x42(x0)
+    program[2] = I_TYPE(1, 0, 0, 9)            # younger instruction, must not commit
+    program[16] = I_TYPE(0x342, 0, 2, 21, opcode=0x73)  # handler at mtvec reset value 0x40: csrr x21, mcause
+    program[17] = I_TYPE(0x341, 0, 2, 20, opcode=0x73)  # csrr x20, mepc
+    program[18] = HALT
+    dmem_word(dut, 0x40).value = 0x11223344
+
+    bus_writes = []
+
+    async def watch_aw():
+        while True:
+            await RisingEdge(dut.clk)
+            if dut.m_axi_awvalid.value.is_resolvable and int(dut.m_axi_awvalid.value):
+                bus_writes.append(int(dut.m_axi_awaddr.value))
+
+    watcher = cocotb.start_soon(watch_aw())
+    await run_micro_program(dut, program, cycles=60)
+    watcher.cancel()
+    assert read_reg(dut, 21) == 6 and read_reg(dut, 20) == 4, (
+        f"mcause={read_reg(dut, 21)} mepc={read_reg(dut, 20):#x}, expected 6 and 0x4")
+    assert read_reg(dut, 9) == 0, "younger instruction committed after the trap"
+    assert not bus_writes, f"misaligned store reached the bus at {[hex(a) for a in bus_writes]}"
+    assert int(dmem_word(dut, 0x40).value) == 0x11223344
+
+
+@cocotb.test()
+async def test_isa_jalr_odd_target(dut):
+    """JALR clears bit 0 of rs1+imm: the link value and an AUIPC at the target see an even PC."""
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    program = [
+        I_TYPE(0x15, 0, 0, 5),                 # addi x5, x0, 0x15
+        I_TYPE(0, 5, 0, 1, opcode=0x67),       # jalr x1, 0(x5) -> 0x14
+        I_TYPE(9, 0, 0, 9),                    # skipped
+        NOP, NOP,
+        U_TYPE(0, 6, opcode=0x17),             # 0x14: auipc x6, 0
+        HALT,
+    ]
+    await run_micro_program(dut, program, cycles=30)
+    assert read_reg(dut, 1) == 8 and read_reg(dut, 9) == 0
+    assert read_reg(dut, 6) == 0x14, f"PC at target = {read_reg(dut, 6):#x}, expected 0x14"

@@ -11,7 +11,7 @@ def gen(seed,n=36,regs=range(1,8)):
         prog.append(U(v>>12,k)); ops.append(("lui",k,v>>12<<12))
         prog.append(addi(k,k,(v&0xfff) if (v&0xfff)<2048 else (v&0xfff)-4096)); ops.append(("addi",k,k,(v&0xfff) if (v&0xfff)<2048 else (v&0xfff)-4096))
     while len(prog)<n+2*len(regs):
-        c=r.choice(["alu","alu","alui","alui","lw","sw","br","jal","auipcjalr","lui"])
+        c=r.choice(["alu","alu","alui","alui","lw","sw","sub_l","sub_l","sub_s","sub_s","br","jal","auipcjalr","lui"])
         a,b,d=r.choice(regs),r.choice(regs),r.choice(regs)
         if c=="alu":
             op=r.choice(["add","sub","and","or","xor","slt","sltu","sll","srl","sra"])
@@ -31,6 +31,12 @@ def gen(seed,n=36,regs=range(1,8)):
             off=0x100+4*r.randrange(8); prog.append(lw(d,0,off)); ops.append(("lw",d,off))
         elif c=="sw":
             off=0x100+4*r.randrange(8); prog.append(sw(a,0,off)); ops.append(("sw",a,off))
+        elif c=="sub_l":
+            f3,size=r.choice([(0,1),(4,1),(1,2),(5,2)])
+            off=0x100+size*r.randrange(32//size); prog.append(I(off,0,f3,d,0x03)); ops.append(("sub_l",f3,d,off))
+        elif c=="sub_s":
+            f3,size=r.choice([(0,1),(1,2)])
+            off=0x100+size*r.randrange(32//size); prog.append(S(off,a,0,f3)); ops.append(("sub_s",f3,a,off))
         elif c=="br":
             f3=r.choice([0,1,4,5,6,7]); skip=r.choice([1,2,3])  # skip skip instrs after branch
             # skipped region filled with addi that would corrupt
@@ -42,8 +48,8 @@ def gen(seed,n=36,regs=range(1,8)):
             for _ in range(skip):
                 x=r.choice(regs); prog.append(addi(x,x,r.randrange(1,50))); ops.append(("addi_skip",x))
         elif c=="auipcjalr":
-            t=r.choice(regs); prog.append(U(0,t,0x17)); prog.append(jalr(d,t,8)); ops.append(("auipcjalr",t,d))
-            prog.append(addi(1,1,77)); ops.append(("addi_skip",1))   # skipped (jalr lands auipc+12? see model)
+            t=r.choice(regs); prog.append(U(0,t,0x17)); prog.append(jalr(d,t,r.choice([8,9,12,13]))); ops.append(("auipcjalr",t,d))
+            prog.append(addi(1,1,77)); ops.append(("addi_skip",1))   # executed for offset 8/9, skipped for 12/13
     return prog,ops
 def model(prog,ops,regs=range(1,8)):
     # Interpret directly from machine code for fidelity
@@ -69,10 +75,13 @@ def model(prog,ops,regs=range(1,8)):
             elif f3==5:v=(s(a)>>sh) if (w>>30)&1 else a>>sh
         elif op==0x37: v=w&0xfffff000
         elif op==0x17: v=pc+(w&0xfffff000)
-        elif op==0x03: v=mem.get((a+immi)&M,0)
+        elif op==0x03:
+            ea=(a+immi)&M; n={0:1,1:2,2:4,4:1,5:2}[f3]
+            v=sum(mem.get(ea+k,0)<<(8*k) for k in range(n))
+            if f3 in (0,1) and v>>(8*n-1): v-=1<<(8*n)
         elif op==0x23:
             imms=((w>>25)<<5)|((w>>7)&31); imms=imms-4096 if imms&0x800 else imms
-            mem[(a+imms)&M]=b
+            for k in range({0:1,1:2,2:4}[f3]): mem[((a+imms)&M)+k]=(b>>(8*k))&0xff
         elif op==0x63:
             immb=((w>>31)<<12)|(((w>>7)&1)<<11)|(((w>>25)&0x3f)<<5)|(((w>>8)&0xf)<<1); immb=immb-8192 if immb&0x1000 else immb
             t={0:a==b,1:a!=b,4:s(a)<s(b),5:s(a)>=s(b),6:a<b,7:a>=b}[f3]
@@ -83,7 +92,9 @@ def model(prog,ops,regs=range(1,8)):
         elif op==0x67: v=pc+4; npc=(a+immi)&M&~1
         if v is not None and rd!=0: R_[rd]=v&M
         pc=npc
-    return R_,mem
+    words={}
+    for ea,byte in mem.items(): words[ea&~3]=words.get(ea&~3,0)|(byte<<(8*(ea&3)))
+    return R_,words
 def sim(prog,plus):
     words={i:w for i,w in enumerate(prog)}
     words[len(prog)]=J(0,0)

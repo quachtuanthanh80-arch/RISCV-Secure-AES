@@ -83,7 +83,8 @@ class AxiSlave:
                 b_delay = self.resp_lat if b_delay is None else b_delay - 1
                 if b_delay <= 0:
                     self.writes.append((aw, w[0], w[1]))
-                    self.mem[aw] = w[0]
+                    mask = sum(0xFF << (8 * i) for i in range(4) if (w[1] >> i) & 1)
+                    self.mem[aw] = (self.mem.get(aw, aw ^ 0x5A5A_0000) & ~mask) | (w[0] & mask)
                     d.m_axi_bresp.value = 0
                     d.m_axi_bvalid.value = 1
                     aw = w = None
@@ -99,11 +100,12 @@ class AxiSlave:
                     r_delay = None
 
 
-async def cpu_access(dut, addr, write, wdata=0):
+async def cpu_access(dut, addr, write, wdata=0, wstrb=0xF):
     """One CPU request; returns (mem_rdata, cycles until mem_ready)."""
     dut.mem_addr.value = addr
     dut.mem_write.value = int(write)
     dut.mem_wdata.value = wdata
+    dut.mem_wstrb.value = wstrb if write else 0
     dut.mem_valid.value = 1
     for cycle in range(1, TIMEOUT_CYCLES + 1):
         await sample_cycle(dut)
@@ -124,6 +126,7 @@ async def setup(dut, **slave_cfg):
     dut.mem_write.value = 0
     dut.mem_addr.value = 0
     dut.mem_wdata.value = 0
+    dut.mem_wstrb.value = 0
     dut.rst_n.value = 0
     for _ in range(3):
         await RisingEdge(dut.clk)
@@ -142,7 +145,16 @@ async def test_idle_state(dut):
     for name in ("m_axi_awvalid", "m_axi_wvalid", "m_axi_arvalid", "m_axi_bready", "m_axi_rready", "mem_ready"):
         assert int(getattr(dut, name).value) == 0, f"{name} high in idle"
     assert int(dut.m_axi_awprot.value) == 0b001 and int(dut.m_axi_arprot.value) == 0b001
-    assert int(dut.m_axi_wstrb.value) == 0xF
+
+
+@cocotb.test()
+async def test_write_strobes(dut):
+    """WSTRB carries the CPU byte enables for every SB/SH/SW lane, also while W is stalled."""
+    slave = await setup(dut, aw_stall=0, w_stall=2)
+    strobes = [0b0001, 0b0010, 0b0100, 0b1000, 0b0011, 0b1100, 0b1111]
+    for i, strb in enumerate(strobes):
+        await cpu_access(dut, 4 * i, True, 0x1122_3344, wstrb=strb)
+    assert slave.writes == [(4 * i, 0x1122_3344, strb) for i, strb in enumerate(strobes)]
 
 
 @cocotb.test()
@@ -193,8 +205,10 @@ async def test_burst_random_transactions(dut):
         addr = rng.randrange(0, 64) * 4
         if rng.random() < 0.5:
             data = rng.getrandbits(32)
-            await cpu_access(dut, addr, True, data)
-            ref[addr] = data
+            strb = rng.choice([0b0001, 0b0010, 0b0100, 0b1000, 0b0011, 0b1100, 0b1111])
+            await cpu_access(dut, addr, True, data, wstrb=strb)
+            mask = sum(0xFF << (8 * i) for i in range(4) if (strb >> i) & 1)
+            ref[addr] = (ref.get(addr, addr ^ 0x5A5A_0000) & ~mask) | (data & mask)
         else:
             rdata, _ = await cpu_access(dut, addr, False)
             expect = ref.get(addr, addr ^ 0x5A5A_0000)

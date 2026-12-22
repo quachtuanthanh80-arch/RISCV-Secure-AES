@@ -9,6 +9,7 @@ module cpu_to_axi_master #(
     input  wire [C_M_AXI_ADDR_WIDTH-1:0]        mem_addr,
     input  wire                                 mem_write,
     input  wire [C_M_AXI_DATA_WIDTH-1:0]        mem_wdata,
+    input  wire [(C_M_AXI_DATA_WIDTH/8)-1:0]    mem_wstrb,
     input  wire                                 mem_valid,
     output reg                                  mem_ready,
     output reg  [C_M_AXI_DATA_WIDTH-1:0]        mem_rdata,
@@ -19,7 +20,7 @@ module cpu_to_axi_master #(
     input  wire                                 m_axi_awready,
 
     output reg  [C_M_AXI_DATA_WIDTH-1:0]        m_axi_wdata,
-    output wire [(C_M_AXI_DATA_WIDTH/8)-1:0]    m_axi_wstrb,
+    output reg  [(C_M_AXI_DATA_WIDTH/8)-1:0]    m_axi_wstrb,
     output reg                                  m_axi_wvalid,
     input  wire                                 m_axi_wready,
 
@@ -45,7 +46,6 @@ module cpu_to_axi_master #(
 
     assign m_axi_awprot = 3'b001; // M-mode Privileged Data access (IHI 0022E)
     assign m_axi_arprot = 3'b001;
-    assign m_axi_wstrb  = {(C_M_AXI_DATA_WIDTH/8){1'b1}};
 
     reg [1:0] state_q;
     reg       aw_done_q;
@@ -67,6 +67,7 @@ module cpu_to_axi_master #(
             m_axi_awaddr  <= {C_M_AXI_ADDR_WIDTH{1'b0}};
             m_axi_awvalid <= 1'b0;
             m_axi_wdata   <= {C_M_AXI_DATA_WIDTH{1'b0}};
+            m_axi_wstrb   <= {(C_M_AXI_DATA_WIDTH/8){1'b0}};
             m_axi_wvalid  <= 1'b0;
             m_axi_bready  <= 1'b0;
             m_axi_araddr  <= {C_M_AXI_ADDR_WIDTH{1'b0}};
@@ -87,6 +88,7 @@ module cpu_to_axi_master #(
                             m_axi_awaddr  <= mem_addr;
                             m_axi_awvalid <= 1'b1;
                             m_axi_wdata   <= mem_wdata;
+                            m_axi_wstrb   <= mem_wstrb;
                             m_axi_wvalid  <= 1'b1;
                             m_axi_bready  <= 1'b1;
                             state_q       <= M_WR_ACTIVE;
@@ -183,6 +185,7 @@ module cpu_to_axi_master #(
         .mem_addr      (mem_addr),
         .mem_write     (mem_write),
         .mem_wdata     (mem_wdata),
+        .mem_wstrb     (mem_wstrb),
         .mem_valid     (mem_valid),
         .mem_ready     (mem_ready),
         .mem_rdata     (mem_rdata),

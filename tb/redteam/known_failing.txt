@@ -4,7 +4,5 @@
 
 cpu_01_csr_raw
 cpu_02_trap_mepc
-cpu_07_subword_mem
-cpu_08_jalr_bit0
 cpu_09_branch_irq_loss
 cpu_11_illegal_instr

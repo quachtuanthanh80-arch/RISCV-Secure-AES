@@ -7,6 +7,7 @@ module fv_cpu_to_axi_master (
     input logic [31:0] mem_addr,
     input logic        mem_write,
     input logic [31:0] mem_wdata,
+    input logic [3:0]  mem_wstrb,
     input logic        mem_valid,
     input logic        m_axi_awready,
     input logic        m_axi_wready,
@@ -41,6 +42,7 @@ module fv_cpu_to_axi_master (
         .mem_addr      (mem_addr),
         .mem_write     (mem_write),
         .mem_wdata     (mem_wdata),
+        .mem_wstrb     (mem_wstrb),
         .mem_valid     (mem_valid),
         .mem_ready     (mem_ready),
         .mem_rdata     (mem_rdata),
@@ -90,8 +92,7 @@ module fv_cpu_to_axi_master (
             assume(!m_axi_bvalid);
             assume(!m_axi_rvalid);
         end
-        // Constant bus protection/strobe attributes
-        assert(m_axi_wstrb  == 4'b1111);
+        // Constant bus protection attributes
         assert(m_axi_awprot == 3'b001);
         assert(m_axi_arprot == 3'b001);
     end
@@ -110,8 +111,10 @@ module fv_cpu_to_axi_master (
                 assume(mem_valid);
                 assume(mem_addr  == $past(mem_addr));
                 assume(mem_write == $past(mem_write));
-                if ($past(mem_write))
+                if ($past(mem_write)) begin
                     assume(mem_wdata == $past(mem_wdata));
+                    assume(mem_wstrb == $past(mem_wstrb));
+                end
             end
 
             // AXI4-Lite slave contract: hold B/R stable while stalled
@@ -124,6 +127,16 @@ module fv_cpu_to_axi_master (
                 assume(m_axi_rdata == $past(m_axi_rdata));
                 assume(m_axi_rresp == $past(m_axi_rresp));
             end
+
+            // Each issued request carries the CPU address, data and byte enables unchanged
+            if (m_axi_awvalid && !$past(m_axi_awvalid))
+                assert(m_axi_awaddr == $past(mem_addr));
+            if (m_axi_wvalid && !$past(m_axi_wvalid)) begin
+                assert(m_axi_wdata == $past(mem_wdata));
+                assert(m_axi_wstrb == $past(mem_wstrb));
+            end
+            if (m_axi_arvalid && !$past(m_axi_arvalid))
+                assert(m_axi_araddr == $past(mem_addr));
 
             // Master AXI4-Lite channel stability properties
             if ($past(m_axi_awvalid) && !$past(m_axi_awready)) begin
@@ -152,6 +165,8 @@ module fv_cpu_to_axi_master (
         if (f_past_valid && rst_n && f_rst_seen) begin
             cover(mem_ready && mem_write);
             cover(mem_ready && !mem_write);
+            cover(mem_ready && mem_write && m_axi_wstrb == 4'b0100);
+            cover(mem_ready && mem_write && m_axi_wstrb == 4'b1100);
             cover(m_axi_awvalid && !m_axi_awready);
             cover(m_axi_wvalid  && !m_axi_wready);
             cover(m_axi_arvalid && !m_axi_arready);

@@ -14,6 +14,7 @@ module cpu_to_axi_master_sva #(
     input logic [C_M_AXI_ADDR_WIDTH-1:0]   mem_addr,
     input logic                            mem_write,
     input logic [C_M_AXI_DATA_WIDTH-1:0]   mem_wdata,
+    input logic [(C_M_AXI_DATA_WIDTH/8)-1:0] mem_wstrb,
     input logic                            mem_valid,
     input logic                            mem_ready,
     input logic [C_M_AXI_DATA_WIDTH-1:0]   mem_rdata,
@@ -45,6 +46,7 @@ module cpu_to_axi_master_sva #(
     logic                            prev_mem_write;
     logic [C_M_AXI_ADDR_WIDTH-1:0]   prev_mem_addr;
     logic [C_M_AXI_DATA_WIDTH-1:0]   prev_mem_wdata;
+    logic [(C_M_AXI_DATA_WIDTH/8)-1:0] prev_mem_wstrb;
 
     logic                            prev_awvalid;
     logic                            prev_awready;
@@ -67,6 +69,7 @@ module cpu_to_axi_master_sva #(
             prev_mem_write <= 1'b0;
             prev_mem_addr  <= '0;
             prev_mem_wdata <= '0;
+            prev_mem_wstrb <= '0;
             prev_awvalid   <= 1'b0;
             prev_awready   <= 1'b0;
             prev_awaddr    <= '0;
@@ -86,6 +89,7 @@ module cpu_to_axi_master_sva #(
             prev_mem_write <= mem_write;
             prev_mem_addr  <= mem_addr;
             prev_mem_wdata <= mem_wdata;
+            prev_mem_wstrb <= mem_wstrb;
             prev_awvalid   <= m_axi_awvalid;
             prev_awready   <= m_axi_awready;
             prev_awaddr    <= m_axi_awaddr;
@@ -129,7 +133,7 @@ module cpu_to_axi_master_sva #(
                 if (!mem_valid || mem_addr != prev_mem_addr || mem_write != prev_mem_write) begin
                     `SVA_FAIL("[SVA-BRIDGE FAIL] CPU request mutated while stalled!");
                 end
-                if (mem_write && (mem_wdata != prev_mem_wdata)) begin
+                if (mem_write && (mem_wdata != prev_mem_wdata || mem_wstrb != prev_mem_wstrb)) begin
                     `SVA_FAIL("[SVA-BRIDGE FAIL] CPU write data mutated while stalled!");
                 end
             end

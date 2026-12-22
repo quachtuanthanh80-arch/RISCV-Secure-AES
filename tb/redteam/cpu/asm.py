@@ -13,6 +13,7 @@ def lw(rd,rs1,imm): return I(imm,rs1,2,rd,0x03)
 def lb(rd,rs1,imm): return I(imm,rs1,0,rd,0x03)
 def lbu(rd,rs1,imm): return I(imm,rs1,4,rd,0x03)
 def lh(rd,rs1,imm): return I(imm,rs1,1,rd,0x03)
+def lhu(rd,rs1,imm): return I(imm,rs1,5,rd,0x03)
 def sw(rs2,rs1,imm): return S(imm,rs2,rs1,2)
 def sb(rs2,rs1,imm): return S(imm,rs2,rs1,0)
 def sh(rs2,rs1,imm): return S(imm,rs2,rs1,1)
@@ -32,6 +33,7 @@ SIM_BUILD.mkdir(parents=True, exist_ok=True)
 SIM_VVP = SIM_BUILD / "cpu_sim.vvp"
 
 _compiled = False
+RTL_OVERRIDES = {}  # RTL file name -> replacement path, used by tools/mutate_rtl.py
 
 def ensure_compiled():
     # Rebuild once per process: a leftover SIM_VVP from an older RTL revision must never be reused.
@@ -49,6 +51,7 @@ def ensure_compiled():
             str(rtl_cpu / "pipe_mem_wb.sv"), str(rtl_cpu / "regfile.sv"),
             str(rtl_cpu / "riscv_cpu.sv"),
         ]
+        cmd = [str(RTL_OVERRIDES.get(Path(c).name, c)) for c in cmd]
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode != 0:
             raise RuntimeError(f"Failed to compile CPU simulation: {r.stderr}")

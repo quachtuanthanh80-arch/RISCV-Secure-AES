@@ -7,6 +7,7 @@ module pipe_ex_mem (
     input  logic [1:0]  ResultSrc_in,
     input  logic        MemWrite_in,
     input  logic        MemRead_in,
+    input  logic [2:0]  funct3_in,
     
     input  logic [31:0] alu_result_in,
     input  logic [31:0] rs2_data_in,
@@ -17,6 +18,7 @@ module pipe_ex_mem (
     output logic [1:0]  ResultSrc_out,
     output logic        MemWrite_out,
     output logic        MemRead_out,
+    output logic [2:0]  funct3_out,
     
     output logic [31:0] alu_result_out,
     output logic [31:0] rs2_data_out,
@@ -30,6 +32,7 @@ module pipe_ex_mem (
             ResultSrc_out  <= 0;
             MemWrite_out   <= 0;
             MemRead_out    <= 0;
+            funct3_out     <= 0;
             
             alu_result_out <= 0;
             rs2_data_out   <= 0;
@@ -40,6 +43,7 @@ module pipe_ex_mem (
             ResultSrc_out  <= ResultSrc_in;
             MemWrite_out   <= MemWrite_in;
             MemRead_out    <= MemRead_in;
+            funct3_out     <= funct3_in;
             
             alu_result_out <= alu_result_in;
             rs2_data_out   <= rs2_data_in;
