@@ -61,7 +61,6 @@ def main() -> int:
     gates_cmd = ["wsl", "-d", "Ubuntu", "--", "bash", "/mnt/d/NCKH/tools/gates/run_phase3_gates.sh"]
 
     stage_a_pre = [
-        ("00. Process guards (facts, handoff, header, protected, commitmsg)", py_cmd + [str(root_dir / "tools" / "guards" / "run_guards.py")]),
         ("0. Runner Gate Integrity Verification (check_gate)", py_cmd + [str(root_dir / "tools" / "check_gate.py")]),
         ("1a. PySlang RTL Linter & Elaboration Check", py_cmd + [str(root_dir / "tools" / "linting" / "run_full_linter.py")]),
         ("0b. Unit tests of the tools", py_cmd + ["-m", "pytest", "-q", str(root_dir / "tools")]),
@@ -69,6 +68,9 @@ def main() -> int:
         ("1. Gate 2B firmware build + size/ISA audit (RV32I -O2)", py_cmd + [str(root_dir / "sw" / "build_bench.py")]),
         ("2. Gate 1/2/2B/3 Verilator lint, FIPS-197 golden, firmware bench, AXI negative", gates_cmd + ["all"]),
     ]
+    guards = root_dir / "tools" / "guards" / "run_guards.py"
+    if guards.exists():  # process guards are not part of the public source tree
+        stage_a_pre.insert(0, ("00. Process guards (facts, handoff, header, protected, commitmsg)", py_cmd + [str(guards)]))
 
     stage_b_parallel = [
         ("3. Cocotb Hazard Unit Tests & SVA Invariants", py_cmd + [str(root_dir / "tb" / "cocotb" / "hazard_unit" / "run_tests.py")]),

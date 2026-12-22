@@ -1,4 +1,4 @@
-# Known failing CPU findings still open (see briefs/T13.md and the audit report).
+# Known failing CPU findings still open.
 # Any test listed here MUST fail. If a fix makes it pass, remove it from this list,
 # otherwise run_redteam.py exits 1.
 

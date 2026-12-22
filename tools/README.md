@@ -4,7 +4,6 @@
 |:--|:--|
 | [demo.py](demo.py) | Demo một lệnh: FIPS-197, firmware, tiêm lỗi trực tiếp |
 | [gates/](gates/) | Gate 1, 2, 2B, 3, Gate 5, quét flip-flop, demo lỗi (chạy trong WSL) |
-| [guards/run_guards.py](guards/run_guards.py) | Kiểm quy trình; `--affected` liệt kê gate cần chạy lại |
 | [run_vivado_ppa.py](run_vivado_ppa.py), [ppa_aes_table.py](ppa_aes_table.py) | Chạy Vivado và lập bảng PPA |
 | [fmeda_iso26262.py](fmeda_iso26262.py) | Chỉ số lỗi từ Gate 5 |
 | [fmeda_postroute.py](fmeda_postroute.py) | FMEDA theo diện tích post-route |
