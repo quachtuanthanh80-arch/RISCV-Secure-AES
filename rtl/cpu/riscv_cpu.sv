@@ -39,7 +39,7 @@ module riscv_cpu (
     logic [3:0] ALUOp_ID;
     logic [2:0] ImmSrc_ID;
     
-    logic branch_taken_ID;
+    logic branch_taken_ID, branch_cond;
     logic [31:0] PCTarget_ID;
     
     logic [31:0] PC_EX, rs1_data_EX, rs2_data_EX, Imm_EX;
@@ -68,7 +68,7 @@ module riscv_cpu (
     logic [31:0] PCPlus4_WB;
     
     logic stall_IF, stall_ID, stall_EX, stall_MEM, flush_ID, flush_EX;
-    logic branch_raw_hazard;
+    logic branch_raw_hazard, stall_data;
     logic [1:0] forwardA_EX, forwardB_EX;
 
     // RISC-V Privileged Architecture CSRs (Machine-Mode)
@@ -108,18 +108,21 @@ module riscv_cpu (
                     (opcode == OPC_STORE)  || (opcode == OPC_BRANCH) || (opcode == OPC_JALR) || is_csr_op;
     wire uses_rs2 = (opcode == OPC_R_TYPE) || (opcode == OPC_STORE)  || (opcode == OPC_BRANCH);
 
-    wire regfile_ecc_fault;
-    wire ecc_trap_fire = regfile_ecc_fault && !stall_ID;
+    // Faults found in ID (operand parity, misaligned jump target) travel to EX with their instruction and trap there:
+    // the regfile read and comparator paths then end in a register instead of the IMEM address pins.
+    wire  regfile_ecc_fault;
+    logic ecc_fault_EX, jump_misaligned_EX;
+    wire  ecc_trap_fire = ecc_fault_EX && !stall_EX;
 
     // Misaligned load/store is detected in EX, so the faulting access never reaches MEM and the instruction in ID
     // has not yet written a CSR. Only the two low address bits are added, off the full ALU carry chain.
     wire [1:0] ls_addr_lsb   = forward_valA[1:0] + Imm_EX[1:0];
     wire       ls_misaligned = funct3_EX[1] ? (ls_addr_lsb != 2'b00) : (funct3_EX[0] && ls_addr_lsb[0]);
-    wire       ls_trap_fire  = (MemRead_EX || MemWrite_EX) && ls_misaligned && !stall_EX;
+    wire       ls_trap_fire  = (MemRead_EX || MemWrite_EX) && ls_misaligned && !ecc_fault_EX && !stall_EX;
 
     // Instruction-address-misaligned is raised by the jump itself, which then does not link.
     wire       jump_redirect   = branch_taken_ID || (Jump_ID && !branch_raw_hazard);
-    wire       jump_trap_fire  = jump_redirect && PCTarget_ID[1] && !stall_ID;
+    wire       jump_trap_fire  = jump_misaligned_EX && !ecc_fault_EX && !stall_EX;
     wire       sync_trap_fire  = ls_trap_fire || ecc_trap_fire || jump_trap_fire;
 
     wire [11:0] csr_addr = Instr_ID[31:20];
@@ -137,7 +140,8 @@ module riscv_cpu (
         endcase
     end
 
-    // CSR State Management & Trap Execution
+    // CSR State Management & Trap Execution. stall_data replaces stall_ID here: a CSR instruction is never a branch, and
+    // an interrupt flushes the branch in ID, so the comparator result must not gate the CSR enables.
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             csr_mstatus <= 32'h0000_0000;
@@ -152,16 +156,16 @@ module riscv_cpu (
                 csr_mstatus[7] <= csr_mstatus[3]; // MPIE <= MIE
                 csr_mstatus[3] <= 1'b0;          // Clear MIE
             end else if (ecc_trap_fire) begin
-                csr_mepc       <= PC_ID;
+                csr_mepc       <= PC_EX;
                 csr_mcause     <= 32'h8000_0010; // Hardware Fault Exception Trap
                 csr_mstatus[7] <= csr_mstatus[3]; // MPIE <= MIE
                 csr_mstatus[3] <= 1'b0;          // Clear MIE
             end else if (jump_trap_fire) begin
-                csr_mepc       <= PC_ID;
+                csr_mepc       <= PC_EX;
                 csr_mcause     <= 32'd0;         // Instruction address misaligned
                 csr_mstatus[7] <= csr_mstatus[3]; // MPIE <= MIE
                 csr_mstatus[3] <= 1'b0;          // Clear MIE
-            end else if (trap_pending && !stall_ID) begin
+            end else if (trap_pending && !stall_data) begin
                 csr_mepc       <= PC_IF;
                 csr_mcause     <= 32'h8000_000B; // Machine External Interrupt
                 csr_mstatus[7] <= csr_mstatus[3]; // MPIE <= MIE
@@ -169,7 +173,7 @@ module riscv_cpu (
             end else if (is_mret) begin
                 csr_mstatus[3] <= csr_mstatus[7]; // MIE <= MPIE
                 csr_mstatus[7] <= 1'b1;          // MPIE <= 1
-            end else if (is_csr_op && !stall_ID) begin
+            end else if (is_csr_op && !regfile_ecc_fault && !stall_data) begin
                 case (csr_addr)
                     CSR_MSTATUS: begin
                         if (is_csrrw) csr_mstatus <= rs1_data_ID;
@@ -205,36 +209,48 @@ module riscv_cpu (
     // TẦNG 1: NẠP LỆNH (IF)
     assign PCPlus4_IF = PC_IF + 32'd4;
     
+    // Both possible next instructions are read at once: port A holds the sequential/trap/stall address, port B the jump
+    // target. The branch comparator settles last, so it only drives the PC register and the select flop used one cycle
+    // later, never the BRAM address pins. The cost stays at one bubble for either branch outcome.
+    // Low bits: mtvec[1:0] is the MODE field, mepc[1:0] is zero with IALIGN=32, a misaligned target traps from EX.
+    logic [31:0] pc_seq, pc_jump, fetch_seq;
+    logic        pc_forced, take_jump, fetch_jump_q;
+    logic [31:0] imem_rd_seq, imem_rd_jump;
+
     always_comb begin
-        // mtvec[1:0] is the MODE field and mepc[1:0] is zero with IALIGN=32
-        if (sync_trap_fire || trap_pending) begin
-            PCNext_IF = {csr_mtvec[31:2], 2'b00};
-        end else if (is_mret) begin
-            PCNext_IF = {csr_mepc[31:2], 2'b00};
-        end else if (jump_redirect) begin
-            PCNext_IF = PCTarget_ID;
-        end else begin
-            PCNext_IF = PCPlus4_IF;
-        end
+        pc_forced = sync_trap_fire || trap_pending || is_mret;
+        pc_jump   = {PCTarget_ID[31:2], 2'b00};
+        if (sync_trap_fire || trap_pending) pc_seq = {csr_mtvec[31:2], 2'b00};
+        else if (is_mret)                   pc_seq = {csr_mepc[31:2], 2'b00};
+        else                                pc_seq = PCPlus4_IF;
+
+        fetch_seq = ((stall_data || (Branch_ID && !trap_pending)) && !sync_trap_fire) ? PC_IF : pc_seq;
+        take_jump = jump_redirect && !pc_forced && !stall_data;
+        PCNext_IF = (jump_redirect && !pc_forced) ? pc_jump : pc_seq;
     end
     
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            PC_IF <= 32'd0;
-        end else if (!stall_IF || sync_trap_fire) begin
-            PC_IF <= PCNext_IF;
+            PC_IF        <= 32'd0;
+            fetch_jump_q <= 1'b0;
+        end else begin
+            PC_IF        <= take_jump ? pc_jump : fetch_seq;
+            fetch_jump_q <= take_jump;
         end
     end
     
     logic [31:0] imem_addr;
-    assign imem_addr = (!rst_n) ? 32'd0 : (!stall_IF || sync_trap_fire) ? PCNext_IF : PC_IF;
+    assign imem_addr = (!rst_n) ? 32'd0 : fetch_seq;
+    assign Instr_IF  = fetch_jump_q ? imem_rd_jump : imem_rd_seq;
 
     imem #(
         .MEM_WORDS(4096)
     ) u_imem (
-        .clk(clk),
-        .a  (imem_addr),
-        .rd (Instr_IF)
+        .clk     (clk),
+        .a       (imem_addr),
+        .rd      (imem_rd_seq),
+        .a_jump  (pc_jump),
+        .rd_jump (imem_rd_jump)
     );
     
     // TẦNG PIPELINE: IF/ID
@@ -317,12 +333,13 @@ module riscv_cpu (
         .a             (rs1_data_ID),
         .b             (rs2_data_ID),
         .funct3        (funct3),
-        .branch_en     (branch_eval_en),
-        .branch_taken  (branch_taken_ID)
+        .branch_en     (1'b1),
+        .branch_taken  (branch_cond)
     );
+    assign branch_taken_ID = branch_eval_en & branch_cond;
     
-    // Lệnh JALR có đích là (rs1 + imm) với bit 0 bị xóa. Lệnh Branch/JAL có đích là PC + imm.
-    assign PCTarget_ID = is_jalr_ID ? ((rs1_data_ID + Imm_ID) & ~32'd1) : (PC_ID + Imm_ID);
+    // Lệnh JALR có đích là (rs1 + imm), bit 0 bị xóa ở pc_jump. Lệnh Branch/JAL có đích là PC + imm.
+    assign PCTarget_ID = is_jalr_ID ? (rs1_data_ID + Imm_ID) : (PC_ID + Imm_ID);
     
     logic RegWrite_ID_eff;
     logic [1:0] ResultSrc_ID_eff, ALUSrcA_ID_eff, ALUSrcB_ID_eff;
@@ -358,6 +375,8 @@ module riscv_cpu (
     wire [1:0]  pipe_id_ex_ALUSrcB_in   = stall_EX ? ALUSrcB_EX   : ALUSrcB_ID_eff;
     wire [3:0]  pipe_id_ex_ALUOp_in     = stall_EX ? ALUOp_EX     : ALUOp_ID_eff;
     wire [2:0]  pipe_id_ex_funct3_in    = stall_EX ? funct3_EX    : funct3;
+    wire        pipe_id_ex_ecc_in       = stall_EX ? ecc_fault_EX : regfile_ecc_fault;
+    wire        pipe_id_ex_jump_mis_in  = stall_EX ? jump_misaligned_EX : (jump_redirect && PCTarget_ID[1]);
 
     wire [31:0] pipe_id_ex_pc_in        = stall_EX ? PC_EX        : PC_ID;
     wire [31:0] pipe_id_ex_rs1_data_in  = stall_EX ? forward_valA : rs1_data_ID;
@@ -382,6 +401,8 @@ module riscv_cpu (
         .ALUSrcB_in    (pipe_id_ex_ALUSrcB_in),
         .ALUOp_in      (pipe_id_ex_ALUOp_in),
         .funct3_in     (pipe_id_ex_funct3_in),
+        .ecc_fault_in  (pipe_id_ex_ecc_in),
+        .jump_misaligned_in (pipe_id_ex_jump_mis_in),
         
         .pc_in         (pipe_id_ex_pc_in),
         .rs1_data_in   (pipe_id_ex_rs1_data_in),
@@ -401,6 +422,8 @@ module riscv_cpu (
         .ALUSrcB_out   (ALUSrcB_EX),
         .ALUOp_out     (ALUOp_EX),
         .funct3_out    (funct3_EX),
+        .ecc_fault_out (ecc_fault_EX),
+        .jump_misaligned_out (jump_misaligned_EX),
         
         .pc_out        (PC_EX),
         .rs1_data_out  (rs1_data_EX),
@@ -478,10 +501,10 @@ module riscv_cpu (
     );
     
     // TẦNG PIPELINE: EX/MEM (có hỗ trợ stall_MEM giữ trạng thái khi có memory wait-state)
-    wire        pipe_ex_mem_RegWrite_in   = stall_MEM ? RegWrite_MEM   : (RegWrite_EX && !ls_trap_fire);
+    wire        pipe_ex_mem_RegWrite_in   = stall_MEM ? RegWrite_MEM   : (RegWrite_EX && !sync_trap_fire);
     wire [1:0]  pipe_ex_mem_ResultSrc_in  = stall_MEM ? ResultSrc_MEM  : ResultSrc_EX;
-    wire        pipe_ex_mem_MemWrite_in   = stall_MEM ? MemWrite_MEM   : (MemWrite_EX && !ls_trap_fire);
-    wire        pipe_ex_mem_MemRead_in    = stall_MEM ? MemRead_MEM    : (MemRead_EX && !ls_trap_fire);
+    wire        pipe_ex_mem_MemWrite_in   = stall_MEM ? MemWrite_MEM   : (MemWrite_EX && !sync_trap_fire);
+    wire        pipe_ex_mem_MemRead_in    = stall_MEM ? MemRead_MEM    : (MemRead_EX && !sync_trap_fire);
     wire [2:0]  pipe_ex_mem_funct3_in     = stall_MEM ? funct3_MEM     : funct3_EX;
     wire [31:0] pipe_ex_mem_alu_result_in = stall_MEM ? ALUResult_MEM  : ALUResult_EX;
     wire [31:0] pipe_ex_mem_rs2_data_in   = stall_MEM ? WriteData_MEM  : forward_valB;
@@ -559,6 +582,9 @@ module riscv_cpu (
 `ifndef SYNTHESIS
     always @(posedge clk or negedge rst_n) begin
         if (rst_n) begin
+            if ((take_jump ? pc_jump : fetch_seq) != ((!stall_IF || (trap_pending && !stall_data) || sync_trap_fire) ? PCNext_IF : PC_IF)) begin
+                $fatal(1, "SVA-FAIL [SVA-CPU FAIL] next fetch PC differs from the stall/redirect reference!");
+            end
             if (PC_IF[1:0] != 2'b00) begin
                 $fatal(1, "SVA-FAIL [SVA-CPU FAIL] CPU-08: PC_IF is not word aligned!");
             end
@@ -638,7 +664,8 @@ module riscv_cpu (
         .stall_MEM       (stall_MEM),
         .flush_ID        (flush_ID),
         .flush_EX        (flush_EX),
-        .branch_raw_hazard(branch_raw_hazard)
+        .branch_raw_hazard(branch_raw_hazard),
+        .stall_data      (stall_data)
     );
     
     assign reg_write = RegWrite_WB;
@@ -650,7 +677,7 @@ module riscv_cpu (
     assign mem_read  = MemRead_MEM;
     assign pc_next   = PCNext_IF;
 
-    wire _unused_cpu = &{1'b0, zero_EX, carry_EX, Branch_EX, Jump_EX,
+    wire _unused_cpu = &{1'b0, stall_IF, PCTarget_ID[0], zero_EX, carry_EX, Branch_EX, Jump_EX,
                          rs1_parity_err_unused, rs2_parity_err_unused};
 
 endmodule

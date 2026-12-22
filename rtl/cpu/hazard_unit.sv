@@ -32,7 +32,8 @@ module hazard_unit (
     output logic       stall_MEM,
     output logic       flush_ID,
     output logic       flush_EX,
-    output logic       branch_raw_hazard
+    output logic       branch_raw_hazard,
+    output logic       stall_data
 );
 
     // Logic chuyển tiếp (Forwarding): 00=Reg, 01=WB, 10=MEM
@@ -83,22 +84,8 @@ module hazard_unit (
     logic mem_busy;
     assign mem_busy = mem_valid && !mem_ready;
 
-    // Constant-Time Branch Equalizer: Guarantees uniform 2-cycle branch latency
-    // Taken branch: 1 cycle decode + 1 cycle flush_ID = 2 cycles.
-    // Not-taken branch: 1 cycle decode + 1 cycle dummy bubble (stall IF/ID, flush EX) = 2 cycles.
-    logic branch_equalizer_stall;
-
-    always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            branch_equalizer_stall <= 1'b0;
-        end else begin
-            if (Branch_ID && !branch_taken_ID && !branch_raw_hazard && !load_use_hazard && !mem_busy && !branch_equalizer_stall) begin
-                branch_equalizer_stall <= 1'b1;
-            end else begin
-                branch_equalizer_stall <= 1'b0;
-            end
-        end
-    end
+    // Stall causes known without the branch comparator
+    assign stall_data = mem_busy || load_use_hazard || branch_raw_hazard;
 
     // Logic Tạm dừng (Stall) và Xóa đường ống (Flush)
     always_comb begin
@@ -120,12 +107,12 @@ module hazard_unit (
             stall_IF = 1'b1;
             stall_ID = 1'b1;
             flush_EX = 1'b1;
-        end else if (Branch_ID && !branch_taken_ID && !branch_equalizer_stall) begin
-            // Constant-time branch equalizer: insert 1-cycle dummy bubble on not-taken branch
-            stall_IF = 1'b1;
-            stall_ID = 1'b1;
-            flush_EX = 1'b1;
-        end else if (branch_taken_ID || jump_ID) begin
+        end else if (Branch_ID) begin
+            // Constant-time branch: both outcomes cost one bubble in ID. Taken fetches the target meanwhile, not taken
+            // holds the PC and fetches the fall-through again, so the comparator does not gate the IF/ID register.
+            flush_ID = 1'b1;
+            stall_IF = !branch_taken_ID;
+        end else if (jump_ID) begin
             // Control hazard: flush mispredicted instruction in ID
             flush_ID = 1'b1;
         end
@@ -154,6 +141,8 @@ module hazard_unit (
         .flush_ID        (flush_ID),
         .flush_EX        (flush_EX)
     );
+`else
+    wire _unused_hz = &{1'b0, clk, rst_n};
 `endif
 
 endmodule

@@ -230,8 +230,8 @@ def test_hazard_unit_mutants(mut_dir: Path) -> List[Tuple[str, str, bool, str]]:
         ),
         "HZ_M6": (
             "no flush on jump",
-            "end else if (branch_taken_ID || jump_ID) begin",
-            "end else if (branch_taken_ID) begin",
+            "end else if (jump_ID) begin",
+            "end else if (1'b0) begin",
         ),
         "HZ_M7": (
             "load-use only checks rs1",
@@ -313,22 +313,30 @@ LSU_MUTANTS = [
     ("LSU_M1", "store strobes fixed to all ones", "MemWrite_MEM ? store_strb : 4'b0000;", "4'b1111;"),
     ("LSU_M2", "LB not sign extended", "{{24{load_byte[7]}}, load_byte};", "{24'd0, load_byte};"),
     ("LSU_M3", "load byte lane not selected", "ALUResult_MEM[1] ? mem_rdata[31:16] : mem_rdata[15:0];", "mem_rdata[15:0];"),
-    ("LSU_M4", "JALR keeps target bit 0", "((rs1_data_ID + Imm_ID) & ~32'd1)", "(rs1_data_ID + Imm_ID)"),
-    ("LSU_M5", "misaligned store still reaches MEM", "(MemWrite_EX && !ls_trap_fire);", "MemWrite_EX;"),
-    ("LSU_M6", "mepc of a load/store trap points to ID", "csr_mepc       <= PC_EX;", "csr_mepc       <= PC_ID;"),
-    ("LSU_M7", "misaligned jump target not trapped", "jump_redirect && PCTarget_ID[1] && !stall_ID;", "1'b0;"),
+    ("LSU_M4", "JALR keeps target bit 0", "{PCTarget_ID[31:2], 2'b00};", "PCTarget_ID;"),
+    ("LSU_M5", "misaligned store still reaches MEM", "(MemWrite_EX && !sync_trap_fire);", "MemWrite_EX;"),
+    ("LSU_M6", "mepc of a load/store trap points to ID",
+     "csr_mepc       <= PC_EX;\n                csr_mcause     <= MemRead_EX", "csr_mepc       <= PC_ID;\n                csr_mcause     <= MemRead_EX"),
+    ("LSU_M7", "misaligned jump target not trapped", "(jump_redirect && PCTarget_ID[1]);", "1'b0;"),
     ("LSU_M8", "trap redirect lost under a load-use stall",
-     "end else if (!stall_IF || sync_trap_fire) begin", "end else if (!stall_IF) begin"),
+     "(Branch_ID && !trap_pending)) && !sync_trap_fire) ? PC_IF", "(Branch_ID && !trap_pending))) ? PC_IF"),
+    ("LSU_M9", "CSR written from an operand with a parity error", "is_csr_op && !regfile_ecc_fault && !stall_data", "is_csr_op && !stall_data"),
+    ("LSU_M10", "regfile parity error never traps", "ecc_fault_EX : regfile_ecc_fault;", "ecc_fault_EX : 1'b0;"),
+    ("LSU_M11", "instruction with a parity error still writes back", "(RegWrite_EX && !sync_trap_fire);", "(RegWrite_EX && !ls_trap_fire);"),
+    ("LSU_M13", "not-taken branch skips its bubble in the fetch path", "stall_data || (Branch_ID && !trap_pending)", "stall_data"),
+    ("LSU_M14", "jump in ID overrides a trap taken from EX", "jump_redirect && !pc_forced && !stall_data;", "jump_redirect && !stall_data;"),
+    ("LSU_M12", "store with a parity error still reaches MEM", "(MemWrite_EX && !sync_trap_fire);", "(MemWrite_EX && !ls_trap_fire);"),
 ]
 
 
 def test_lsu_mutants(mut_dir: Path) -> List[Tuple[str, str, bool, str]]:
-    """Runs the redteam sub-word, JALR and misaligned-trap checks against mutants of riscv_cpu.sv."""
+    """Runs the redteam sub-word, JALR, misaligned-trap and parity-trap checks against mutants of riscv_cpu.sv."""
     sys.path.insert(0, str(REPO_ROOT / "tb" / "redteam"))
     import run_redteam as rt
 
     checks = [("cpu_07", rt.check_cpu_07_subword_mem), ("cpu_08", rt.check_cpu_08_jalr_bit0),
-              ("cpu_18_mem", rt.check_cpu_18_mem_misaligned), ("cpu_18_jump", rt.check_cpu_18_jump_misaligned)]
+              ("cpu_18_mem", rt.check_cpu_18_mem_misaligned), ("cpu_18_jump", rt.check_cpu_18_jump_misaligned),
+              ("cpu_ecc", rt.check_cpu_ecc_trap_precise), ("cpu_branch_ct", rt.check_cpu_branch_constant_time)]
     src = (REPO_ROOT / "rtl" / "cpu" / "riscv_cpu.sv").read_text(encoding="utf-8").replace("\r\n", "\n")
     mut_cpu = mut_dir / "riscv_cpu.sv"
     default_vvp = rt.asm.SIM_VVP

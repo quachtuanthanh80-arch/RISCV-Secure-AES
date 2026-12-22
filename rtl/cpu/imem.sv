@@ -5,7 +5,9 @@ module imem #(
 )(
     input  logic        clk,
     input  logic [31:0] a,
-    output logic [31:0] rd
+    output logic [31:0] rd,
+    input  logic [31:0] a_jump,
+    output logic [31:0] rd_jump
 );
 
     (* ram_style = "block" *) logic [31:0] RAM[MEM_WORDS-1:0];
@@ -25,12 +27,14 @@ module imem #(
         end
 `endif
         rd = RAM[0];
+        rd_jump = RAM[0];
     end
 
     always_ff @(posedge clk) begin
         rd <= RAM[a[ADDR_BITS+1:2]];
+        rd_jump <= RAM[a_jump[ADDR_BITS+1:2]];
     end
 
-    wire _unused = &{1'b0, a[31:ADDR_BITS+2], a[1:0]};
+    wire _unused = &{1'b0, a[31:ADDR_BITS+2], a[1:0], a_jump[31:ADDR_BITS+2], a_jump[1:0]};
 
 endmodule

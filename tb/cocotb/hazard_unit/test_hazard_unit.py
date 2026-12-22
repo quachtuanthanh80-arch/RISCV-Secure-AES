@@ -30,6 +30,7 @@ def set_hazard_inputs(
     rd_EX=0,
     rs1_ID=0,
     rs2_ID=0,
+    branch=0,
     branch_taken=0,
     jump=0,
 ):
@@ -44,6 +45,7 @@ def set_hazard_inputs(
     dut.rd_addr_EX.value = rd_EX
     dut.rs1_addr_ID.value = rs1_ID
     dut.rs2_addr_ID.value = rs2_ID
+    dut.Branch_ID.value = branch
     dut.branch_taken_ID.value = branch_taken
     dut.jump_ID.value = jump
 
@@ -222,12 +224,24 @@ async def test_load_use_x0_no_stall(dut):
 @cocotb.test()
 async def test_branch_taken_flush(dut):
     """Test 12: Branch Taken flushes the ID stage."""
-    set_hazard_inputs(dut, branch_taken=1)
+    set_hazard_inputs(dut, branch=1, branch_taken=1)
     await Timer(1, unit="ns")
 
     assert int(dut.flush_ID.value) == 1, "flush_ID must be 1 when branch taken"
     assert int(dut.stall_IF.value) == 0, "stall_IF should remain 0 on branch"
     dut._log.info("PASS: Branch Taken flush verified")
+
+
+@cocotb.test()
+async def test_branch_not_taken_same_bubble(dut):
+    """Test 12b: A not-taken branch flushes ID like a taken one and only differs by holding the PC."""
+    set_hazard_inputs(dut, branch=1, branch_taken=0)
+    await Timer(1, unit="ns")
+
+    assert int(dut.flush_ID.value) == 1, "flush_ID must not depend on the branch outcome"
+    assert int(dut.stall_ID.value) == 0, "stall_ID must not depend on the branch outcome"
+    assert int(dut.flush_EX.value) == 0, "flush_EX must not depend on the branch outcome"
+    assert int(dut.stall_IF.value) == 1, "PC must hold on a not-taken branch"
 
 
 @cocotb.test()

@@ -314,6 +314,50 @@ def check_cpu_18_jump_misaligned():
     return not bad, f"{total - len(bad)}/{total} cases ok" + (f"; first: {bad[0]}" if bad else "")
 
 
+def check_cpu_branch_constant_time():
+    """Taken and not-taken branches to the same next instruction cost the same, whatever memory access surrounds them."""
+    asm.ensure_compiled()
+    bad, total = [], 0
+    for lat in (0, 1, 2, 3):
+        for gap in range(4):  # instructions between the load and the branch, so the bus wait hits each branch phase
+            progress = {}
+            for name, f3 in (("taken", 0), ("not_taken", 1)):
+                ops = [asm.addi(2, 0, 1), asm.lw(5, 0, 0x100)] + [asm.addi(3, 3, 1)] * gap + [asm.B(4, 0, 0, f3)]
+                p = dict(enumerate(ops + [asm.addi(1, 1, 1)] * 40))
+                regs, _, _ = parse_state(asm.run(p, [f"LAT={lat}", "NCYC=30"]))
+                progress[name] = regs.get(1)
+            total += 1
+            if progress["taken"] != progress["not_taken"] or not progress["taken"]:
+                bad.append(f"LAT{lat}/gap{gap}: {progress}")
+    return not bad, f"{total - len(bad)}/{total} cases ok" + (f"; first: {bad[0]}" if bad else "")
+
+
+def check_cpu_ecc_trap_precise():
+    """A regfile parity error traps on the reading instruction: cause 0x80000010, mepc, no commit, no younger commit."""
+    asm.ensure_compiled()
+    readers = {"add_rs1": asm.add(9, 13, 0), "add_rs2": asm.add(9, 0, 13), "lw_addr": asm.lw(9, 13, 0),
+               "sw_data": asm.sw(13, 1, 0), "sw_addr": asm.sw(2, 13, 0), "csr": asm.csrrs(9, asm.MIE, 13),
+               "beq": asm.B(16, 0, 13, 0), "bne": asm.B(16, 0, 13, 1), "jalr": asm.jalr(9, 13, 0)}
+    younger = {"csr": asm.csrrs(0, asm.MIE, 5), "store": asm.sw(2, 1, 0), "jump": asm.J(-24, 9)}
+    bad, total = [], 0
+    for lat in (0, 1, 3):
+        for rname, reader in readers.items():
+            for yname, yop in younger.items():
+                p = {0: asm.addi(1, 0, 0x100), 1: asm.addi(2, 0, 0x5A5), 2: asm.addi(13, 0, 0x108),
+                     3: asm.addi(5, 0, 0x700), 4: asm.sw(2, 1, 4), 11: asm.lw(11, 1, 4), 12: reader, 13: yop,
+                     14: asm.addi(12, 0, 9), 15: asm.J(0, 0)}
+                p.update(TRAP_HANDLER)
+                # Bit 7 keeps the corrupt pointer word aligned, so only the parity checker can stop the access.
+                regs, mem, csr = parse_state(asm.run(p, [f"LAT={lat}", "NCYC=70", "FLIP_AT=12", "FLIP_REG=13", "FLIP_BIT=7"]))
+                got = (regs.get(20), regs.get(21), regs.get(22), regs.get(23), regs.get(9), regs.get(11), regs.get(12),
+                       mem.get(0x100), mem.get(0x108), csr.get("ecc_traps"))
+                exp = (0x30, 0x80000010, 0, 1, 0, 0x5A5, 0, 0, 0, 1)
+                total += 1
+                if got != exp:
+                    bad.append(f"{rname}/{yname}/LAT{lat} got {got}")
+    return not bad, f"{total - len(bad)}/{total} cases ok" + (f"; first: {bad[0]}" if bad else "")
+
+
 def check_cpu_09_branch_irq_loss():
     asm.ensure_compiled()
     HANDLER = [asm.csrrs(20, asm.MEPC, 0), asm.MRET]
@@ -375,6 +419,8 @@ CHECKS = [
     ("cpu_18_jump_misaligned", "CPU-18: Instruction-address-misaligned trap (cause 0) on jump/branch", check_cpu_18_jump_misaligned),
     ("cpu_08_jalr_bit0", "CPU-08: JALR target address bit 0 clearing to even boundary", check_cpu_08_jalr_bit0),
     ("cpu_08_csr_target_align", "CPU-08: mtvec/mepc low bits masked on trap entry and mret", check_cpu_08_csr_target_align),
+    ("cpu_branch_constant_time", "Branch latency independent of the outcome, with and without bus wait states", check_cpu_branch_constant_time),
+    ("cpu_ecc_trap_precise", "Precise trap on a regfile parity error, whatever the reading instruction", check_cpu_ecc_trap_precise),
     ("cpu_09_branch_irq_loss", "CPU-09: Taken branch in ID dropped upon concurrent IRQ", check_cpu_09_branch_irq_loss),
     ("cpu_11_illegal_instr", "CPU-11: Illegal instruction trap decoding (0xFFFFFFFF)", check_cpu_11_illegal_instr),
 ]
