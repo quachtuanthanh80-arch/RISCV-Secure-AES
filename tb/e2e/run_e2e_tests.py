@@ -20,6 +20,8 @@ SUITES = [
     (E2E / "tier1_features", "test_t1_regfile_parity"),
     (E2E / "tier2_boundaries", "test_t2_operand_extremes"),
     (E2E / "tier2_boundaries", "test_t2_corner_hazards"),
+    (E2E / "tier3_pairwise", "test_t3_aes_cpu_interactions"),
+    (E2E / "tier5_adversarial", "test_t5_reset_glitch"),
     (BENCH, "test_riscv_arch_test"),
     (BENCH, "test_adversarial_m4_stress"),
     (BENCH, "test_challenger_csr_hazard"),
