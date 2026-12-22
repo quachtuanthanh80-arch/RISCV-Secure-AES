@@ -121,6 +121,7 @@ corner_cases:
     expected: "Stall IF/ID đúng 1 chu kỳ, chèn bubble flush_EX"
     test: "tb/e2e/tier2_boundaries/test_t2_isa_hazard_corners.py"
     coverpoint: "cp_load_use_hazard"
+    also: "tb/cocotb/hazard_unit/test_hazard_unit.py"
 
   - id: "C-HZ-06"
     block: "hazard"
