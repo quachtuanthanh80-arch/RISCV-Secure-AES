@@ -17,10 +17,10 @@ if str(_root) not in sys.path:
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import RisingEdge, ClockCycles, Timer
+from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge
 from tb.e2e.harness.soc_e2e_harness import (
     SoCE2EHarness,
-    ADDI, SW, LW, LUI, JAL,
+    ADDI, SW, LUI, JAL,
     NOP, HALT
 )
 
@@ -51,8 +51,7 @@ async def test_t1_rst_subcycle_glitch_immunity(dut):
     TC 4.2: Sub-Cycle Reset Glitch Immunity.
     Derivation:
       Inject a short glitch pulse (2ns low on a 10ns clock period) on rst_n.
-      The system clock is 10ns (period). Glitch filter suppresses short spurious transients
-      so CPU continues execution without crashing.
+      No clock edge samples it, so the reset tree stays high and the program continues.
     """
     cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
     harness = SoCE2EHarness(dut)
@@ -67,11 +66,16 @@ async def test_t1_rst_subcycle_glitch_immunity(dut):
     harness.load_program(program)
     await harness.reset(cycles=2)
 
-    # Let CPU execute 1 instruction
-    await ClockCycles(dut.clk, 2)
+    # Wait until the CPU has left reset and retired the first instruction
+    while harness.read_reg(1) != 10:
+        await RisingEdge(dut.clk)
 
-    # Inject 2ns sub-cycle transient on rst_n
-    await harness.glitch_reset(low_ns=2.0, high_ns=8.0)
+    # 2 ns pulse that ends before the next rising edge
+    await FallingEdge(dut.clk)
+    await harness.glitch_reset(low_ns=2.0, high_ns=1.0)
+    for _ in range(8):
+        await FallingEdge(dut.clk)
+        assert int(dut.rst_n_filtered.value) == 1, "unsampled glitch reached the reset tree"
 
     # Allow execution to finish
     await harness.run_cycles(20)
@@ -161,50 +165,3 @@ async def test_t1_rst_mid_aes_encryption_reset(dut):
     dut.rst_n.value = 1
     await ClockCycles(dut.clk, 2)
     dut._log.info("PASS: TC 4.4 Mid-Encryption Reset verified cleanly")
-
-
-@cocotb.test()
-async def test_t1_rst_axi_bus_glitch_resilience(dut):
-    """
-    TC 4.5: Reset Glitch during AXI Bus Handshake without Hanging Interconnect.
-    Derivation:
-      Initiate an AXI write from CPU. During the address handshake, pulse reset.
-      After reset deasserts, execute a standard memory write/read to confirm
-      AXI bus master and slave are fully operational and not deadlocked.
-    """
-    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
-    harness = SoCE2EHarness(dut)
-    await harness.reset()
-
-    # Program to write memory
-    program = [
-        ADDI(1, 0, 40),
-        ADDI(2, 0, 123),
-        SW(2, 0, 1),
-        HALT,
-    ]
-    harness.load_program(program)
-    await harness.reset(cycles=2)
-
-    # Wait 2 cycles for AXI write to start, then pulse reset
-    await ClockCycles(dut.clk, 2)
-    dut.rst_n.value = 0
-    await ClockCycles(dut.clk, 3)
-    dut.rst_n.value = 1
-    await ClockCycles(dut.clk, 2)
-
-    # Now run clean recovery program
-    recov_prog = [
-        ADDI(1, 0, 48),
-        ADDI(2, 0, 456),
-        SW(2, 0, 1),
-        LW(3, 0, 1),
-        HALT,
-    ]
-    harness.load_program(recov_prog)
-    await harness.reset(cycles=2)
-    await harness.run_cycles(50)
-
-    val = harness.read_reg(3)
-    assert val == 456, f"Bus recovery failed! Expected x3=456, got {val}"
-    dut._log.info("PASS: TC 4.5 AXI Bus Glitch Resilience & Post-Reset Recovery verified cleanly")

@@ -7,18 +7,13 @@ Provides:
 4. AxiLiteMasterBFM: Centralized BFM for AXI4-Lite Master transactions with independent channel delays,
    response code validation, and timeout guards.
 5. SoCDriver: High-level transactions for CPU IMEM loading, DMEM access, and MMIO register polling.
-6. MacGoldenModel: Pure Python reference model for Modulo-3 Residue Check & State Rollback.
-7. TransactionScoreboard: Asynchronous queue-based transaction comparison.
+6. TransactionScoreboard: Asynchronous queue-based transaction comparison.
 """
 
 from collections import deque
 import random
 import cocotb
 from cocotb.triggers import RisingEdge, FallingEdge, Timer, ClockCycles, Combine
-
-
-# Canonical hardware pipeline latency constant derived from secure_mac.v RTL
-SECURE_MAC_LATENCY_CYCLES = 3
 
 
 async def wait_for_signal(sig, value=1, timeout_cycles: int = 1000, clk=None, delta_delay_ns: float = 1.0):
@@ -318,61 +313,6 @@ class SoCDriver:
     def read_reg(self, reg_idx: int) -> int:
         """Read CPU register value."""
         return int(self.dut.u_cpu.u_regfile.registers[reg_idx].value)
-
-
-class MacGoldenModel:
-    """Independent Python Reference Model for Secure MAC with Modulo-3 Residue Check."""
-
-    def __init__(self, in_width: int = 8, out_width: int = 32):
-        self.in_width = in_width
-        self.out_width = out_width
-        self.shadow_acc = 0
-        self.history = []
-
-    def compute(
-        self,
-        a: int,
-        b: int,
-        c: int,
-        fault_injected: bool = False,
-        corrupted_product: int = None,
-    ) -> tuple[int, bool, bool]:
-        """
-        Compute expected result.
-        Returns: (expected_out, expected_fault_detected, expected_rollback)
-        """
-        golden_product = a * b
-        golden_accum = golden_product + c
-
-        # Modulo 3 residue check arithmetic
-        r_a = (a % 3 + 3) % 3
-        r_b = (b % 3 + 3) % 3
-        r_c = (c % 3 + 3) % 3
-
-        r_ab = (r_a * r_b) % 3
-        expected_mod3 = (r_ab + r_c) % 3
-
-        if corrupted_product is not None:
-            actual_product = corrupted_product
-        elif fault_injected:
-            # Deterministic bit flip that produces non-zero mod 3 delta
-            actual_product = golden_product ^ 0x01
-        else:
-            actual_product = golden_product
-
-        actual_accum = actual_product + c
-        actual_mod3 = (actual_accum % 3 + 3) % 3
-
-        # Active residue check comparison
-        mod3_mismatch = (actual_mod3 != expected_mod3)
-        fault_detected = mod3_mismatch or fault_injected
-
-        if fault_detected:
-            # Fault detected -> Rollback to shadow accumulator
-            return self.shadow_acc, True, True
-        else:
-            self.shadow_acc = golden_accum
-            return golden_accum, False, False
 
 
 class TransactionScoreboard:

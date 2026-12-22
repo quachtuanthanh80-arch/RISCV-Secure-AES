@@ -152,15 +152,10 @@ def main() -> int:
         print(f"{name:<65} | {status_str:<8} | {elapsed:>6.2f}s")
     print("=" * 80)
 
-    try:
-        from tools.generate_verification_report import generate_report
-        report_path = root_dir / "reports" / "master_verification_report.md"
-        generate_report(results, report_path)
-    except Exception as e:
-        print(f"Note: Could not generate master report: {e}")
-
     if all_passed:
-        print(f"\n[SUCCESS] ALL {total_suites} COMPREHENSIVE VERIFICATION SUITES PASSED (100% SUCCESS)!\n")
+        known = (root_dir / "tb" / "redteam" / "known_failing.txt").read_text(encoding="utf-8").splitlines()
+        still_open = sum(bool(line.strip()) and not line.lstrip().startswith("#") for line in known)
+        print(f"\n[SUCCESS] ALL {total_suites} SUITES PASSED; {still_open} KNOWN CPU FINDINGS STILL FAIL (tb/redteam/known_failing.txt)\n")
         return 0
     print("\n[FAIL] SOME TESTS FAILED. PLEASE CHECK LOGS ABOVE.\n")
     return 1

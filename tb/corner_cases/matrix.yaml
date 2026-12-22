@@ -14,15 +14,17 @@ corner_cases:
     block: "cpu"
     description: "SLT/SLTU khi hai toán hạng khác dấu; bằng nhau; INT_MIN với INT_MAX"
     expected: "So sánh có dấu và không dấu phân biệt chính xác tại miền âm/dương cực biên"
-    test: "tb/cocotb/benchmarks/test_adversarial_m4_stress.py"
+    test: "tb/e2e/tier2_boundaries/test_t2_isa_hazard_corners.py"
     coverpoint: "cp_alu_slt_sltu"
+    also: "tb/cocotb/benchmarks/test_adversarial_m4_stress.py"
 
   - id: "C-ISA-03"
     block: "cpu"
     description: "SLL/SRL/SRA với shamt 0, 1, 31; chỉ dùng 5 bit thấp của rs2; SRA trên số âm"
     expected: "Chỉ lấy rs2[4:0]; dịch số học giữ nguyên bit dấu MSB"
-    test: "tb/cocotb/benchmarks/test_adversarial_m4_stress.py"
+    test: "tb/e2e/tier2_boundaries/test_t2_isa_hazard_corners.py"
     coverpoint: "cp_alu_shifts"
+    also: "tb/cocotb/benchmarks/test_adversarial_m4_stress.py"
 
   - id: "C-ISA-04"
     block: "cpu"
@@ -60,7 +62,7 @@ corner_cases:
     block: "cpu"
     description: "Ghi x0 bằng mọi loại lệnh, kể cả load; đọc lại vẫn 0"
     expected: "Thanh ghi x0 bất biến cứng bằng 0 trong mọi tình huống ghi"
-    test: "tb/cocotb/cpu_units/test_regfile.py"
+    test: "tb/cocotb/benchmarks/test_adversarial_m4_stress.py"
     coverpoint: "cp_regfile_x0_hardwired"
 
   - id: "C-ISA-09"
@@ -117,7 +119,7 @@ corner_cases:
     block: "hazard"
     description: "Load-use cho rs1, rs2, cả hai; load liên tiếp"
     expected: "Stall IF/ID đúng 1 chu kỳ, chèn bubble flush_EX"
-    test: "tb/cocotb/hazard_unit/test_hazard_unit.py"
+    test: "tb/e2e/tier2_boundaries/test_t2_isa_hazard_corners.py"
     coverpoint: "cp_load_use_hazard"
 
   - id: "C-HZ-06"
@@ -132,7 +134,7 @@ corner_cases:
     block: "hazard"
     description: "ALU rồi branch hoặc JALR dùng kết quả (RAW ở ID)"
     expected: "Phát hiện branch RAW hazard và stall IF/ID, flush EX"
-    test: "tb/cocotb/hazard_unit/test_hazard_unit.py"
+    test: "tb/e2e/tier2_boundaries/test_t2_isa_hazard_corners.py"
     coverpoint: "cp_branch_raw_stall"
 
   - id: "C-HZ-08"
@@ -340,9 +342,8 @@ corner_cases:
     block: "axi"
     description: "Reset giữa handshake, ở mỗi kênh"
     expected: "Hạ VALID ngay lập tức khi resetassert, không để lại trạng thái treo bus"
-    test: "tb/e2e/tier1_features/test_t1_security_glitch.py"
+    test: "tb/e2e/tier5_adversarial/test_t5_reset_during_bus.py"
     coverpoint: "cp_axil_reset_during_handshake"
-    gap: "chỉ kênh ghi, một thời điểm"
 
   - id: "C-AX-07"
     block: "axi"
@@ -394,6 +395,7 @@ corner_cases:
     expected: "Khôi phục toàn hệ thống về trạng thái ban đầu sạch sẽ mà không kẹt giao thức"
     test: "tb/e2e/tier1_features/test_t1_security_glitch.py"
     coverpoint: "cp_soc_reset_during_activity"
+    also: "tb/e2e/tier5_adversarial/test_t5_reset_during_bus.py"
 
   - id: "C-SC-01"
     block: "soc"

@@ -5,7 +5,6 @@ from .bfm_soc import (
     to_unsigned,
     AxiLiteMasterBFM,
     SoCDriver,
-    MacGoldenModel,
     TransactionScoreboard,
 )
 
@@ -16,6 +15,5 @@ __all__ = [
     "to_unsigned",
     "AxiLiteMasterBFM",
     "SoCDriver",
-    "MacGoldenModel",
     "TransactionScoreboard",
 ]

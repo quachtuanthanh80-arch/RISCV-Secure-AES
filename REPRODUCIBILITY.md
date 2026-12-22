@@ -82,7 +82,7 @@ python tools/fmeda_postroute.py
 | Lệnh | Nội dung |
 |:--|:--|
 | `python tb/redteam/run_redteam.py` | Fuzz CPU so với mô hình tập lệnh, và các lỗi CPU đang mở |
-| `python tb/e2e/run_e2e_tests.py` | 11 bộ test CPU, bus, reset trên toàn SoC |
+| `python tb/e2e/run_e2e_tests.py` | 15 bộ test CPU, bus, reset trên toàn SoC |
 | `python tools/mutate_rtl.py` | Mutation testing |
 | `python tools/check_corner_matrix.py` | Độ phủ ca góc trong `tb/corner_cases/matrix.yaml` |
 

@@ -64,7 +64,7 @@ Vivado out-of-context tới post-route, ràng buộc 10 ns, một lượt mỗi 
 ## Giới hạn đã biết
 
 - Khi quét **mọi** flip-flop, một số lỗi 1 bit ở thanh ghi AXI và điều khiển vẫn cho bản mã sai không có cờ, ở cả CFG 1 và 2. Vì vậy chưa chứng minh được SPFM ≥ 99% cho toàn IP.
-- CFG 1 không thấy hai bit lật trong cùng một byte. CFG 2 bắt được hai bit kề nhau.
+- CFG 1 không thấy hai bit lật trong cùng một byte. CFG 2 bắt được hai bit kề nhau trong 3000 lần thử trên 10 khối của Gate 5.
 - CPU bỏ qua mã lỗi trên bus (`SLVERR`, `DECERR`), nên phần mềm không biết khi truy cập sai địa chỉ.
 - CPU chưa trap `ECALL`, `EBREAK` và lệnh không hợp lệ; còn bốn lỗi CPU mở trong [known_failing.txt](tb/redteam/known_failing.txt).
 - Chưa đánh giá kênh kề công suất hay điện từ.

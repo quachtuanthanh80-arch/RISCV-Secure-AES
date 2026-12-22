@@ -6,9 +6,7 @@ from tb.cocotb.common.bfm_soc import (
     to_unsigned,
     AxiLiteMasterBFM,
     SoCDriver,
-    MacGoldenModel,
     TransactionScoreboard,
-    SECURE_MAC_LATENCY_CYCLES,
 )
 
 __all__ = [
@@ -18,7 +16,5 @@ __all__ = [
     "to_unsigned",
     "AxiLiteMasterBFM",
     "SoCDriver",
-    "MacGoldenModel",
     "TransactionScoreboard",
-    "SECURE_MAC_LATENCY_CYCLES",
 ]

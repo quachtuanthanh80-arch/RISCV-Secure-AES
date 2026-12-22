@@ -20,21 +20,27 @@ SUITES = [
     (E2E / "tier1_features", "test_t1_regfile_parity"),
     (E2E / "tier2_boundaries", "test_t2_operand_extremes"),
     (E2E / "tier2_boundaries", "test_t2_corner_hazards"),
+    (E2E / "tier2_boundaries", "test_t2_isa_hazard_corners"),
     (E2E / "tier3_pairwise", "test_t3_aes_cpu_interactions"),
     (E2E / "tier5_adversarial", "test_t5_reset_glitch"),
+    (E2E / "tier5_adversarial", "test_t5_reset_during_bus"),
     (BENCH, "test_riscv_arch_test"),
     (BENCH, "test_adversarial_m4_stress"),
     (BENCH, "test_challenger_csr_hazard"),
     (BENCH, "test_challenger_jal_jalr_stress"),
     (BENCH, "test_challenger_parity_trap"),
 ]
+NO_CHECKERS = {"test_t5_reset_during_bus"}
 
 
 def main() -> int:
     build_dir = ROOT / "sim_build" / "e2e"
-    runner = IcarusTolerant()
-    runner.build(sources=get_soc_axi_sources(ROOT), hdl_toplevel="top_module_axi", build_dir=build_dir,
-                 build_args=["-g2012"], always=True)
+    runners = {}
+    for bare in (False, True):
+        runners[bare] = IcarusTolerant()
+        runners[bare].build(sources=get_soc_axi_sources(ROOT), hdl_toplevel="top_module_axi",
+                            build_dir=build_dir / "bare" if bare else build_dir,
+                            build_args=["-g2012"] + ["-DSYNTHESIS"] * bare, always=True)
     failed = 0
     summary = []
     for test_dir, module in SUITES:
@@ -42,7 +48,9 @@ def main() -> int:
         results = build_dir / f"{module}.xml"
         clean_results_xml(results)
         try:
-            runner.test(hdl_toplevel="top_module_axi", test_module=module, build_dir=build_dir, results_xml=str(results))
+            bare = module in NO_CHECKERS
+            runners[bare].test(hdl_toplevel="top_module_axi", test_module=module,
+                               build_dir=build_dir / "bare" if bare else build_dir, results_xml=str(results))
         except (SystemExit, RuntimeError) as exc:
             print(f"{module}: {exc}")
         tests, fails = get_results(results) if results.is_file() else (0, 1)
